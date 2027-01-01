@@ -17,6 +17,8 @@ import { getBestEncounterScore } from "../helpers/encounter-attack.mjs"
 import { getWeaponChoices } from "../helpers/weapon-damage.mjs"
 import { getStanceOpposedBonus } from "../helpers/defense-stances.mjs"
 import ManeuverHandler from "../helpers/maneuver-handler.mjs"
+import { getAmmunitionCost } from "../helpers/maneuvers.mjs"
+import WeaponManeuver from "../helpers/weapon-maneuver.mjs"
 
 /**
  * @class COActor
@@ -898,8 +900,9 @@ export default class COActor extends Actor {
    * @param {*} indice indice of the action in the array of actions
    * @param {string("attack","damage")} type  define if it's an attack or just a damage
    * @param {*} shiftKey true if the shift key is pressed
+   * @param {import("../helpers/weapon-maneuver.mjs").AttackManeuver} [maneuver] Manœuvre faite avec cette attaque. L'appel renvoie alors `false` si l'attaque n'a pas été lancée.
    */
-  async activateAction({ state, source, indice, type, shiftKey = null } = {}) {
+  async activateAction({ state, source, indice, type, shiftKey = null, maneuver } = {}) {
     // Extraire l'ID de l'item depuis l'UUID source
     // Fonctionne pour les tokens liés ET non-liés (syntheticActor)
     const { id } = foundry.utils.parseUuid(source)
@@ -987,7 +990,7 @@ export default class COActor extends Actor {
           .map((r) => foundry.utils.deepClone(r))
         resolvers = await this._applyWeaponChoice(resolvers, item, action)
         // Résolution de tous les resolvers avant de continuer, sauf si le choix de l'arme a été annulé
-        results = resolvers ? await Promise.all(resolvers.map((resolver) => resolver.resolve(this, item, action, type))) : [false]
+        results = resolvers ? await Promise.all(resolvers.map((resolver) => resolver.resolve(this, item, action, type, { maneuver }))) : [false]
         // Si tous les resolvers ont réussi
         allResolversTrue = results.length > 0 && results.every((result) => result === true)
       }
@@ -1006,7 +1009,7 @@ export default class COActor extends Actor {
       let resolvers = Object.values(action.resolvers).map((r) => foundry.utils.deepClone(r))
       resolvers = await this._applyWeaponChoice(resolvers, item, action)
       // Résolution de tous les resolvers avant de continuer, sauf si le choix de l'arme a été annulé
-      results = resolvers ? await Promise.all(resolvers.map((resolver) => resolver.resolve(this, item, action, type))) : [false]
+      results = resolvers ? await Promise.all(resolvers.map((resolver) => resolver.resolve(this, item, action, type, { maneuver }))) : [false]
       // Si tous les resolvers ont réussi
       allResolversTrue = results.length > 0 && results.every((result) => result === true)
     }
@@ -1048,7 +1051,7 @@ export default class COActor extends Actor {
     // Hook d'extension : notifie un module (ex. cof2-compagnon / Points d'Ego) après une activation (success = resolvers OK)
     Hooks.callAll("co2.postActivateAction", this, { item, indice, state, type, shiftKey, success: results.length === 0 || allResolversTrue })
 
-    return true
+    return maneuver ? Boolean(allResolversTrue) : true
   }
 
   /**
@@ -1204,10 +1207,10 @@ export default class COActor extends Actor {
    * @param {number} item.system.charges.current Le nombre actuel de charges disponibles.
    * @returns {Promise<void>} Résout lorsque les charges de l'objet ont été mises à jour.
    */
-  async consumeAmmunition(item) {
-    // Si l'arme a la propriété "reloadable", on consomme une munition
+  async consumeAmmunition(item, amount = 1) {
+    // Si l'arme a la propriété "reloadable", on consomme ses munitions, une par défaut
     if (item.system.properties.reloadable) {
-      let newCharges = Math.max(0, item.system.charges.current - 1)
+      let newCharges = Math.max(0, item.system.charges.current - amount)
       await item.update({ "system.charges.current": newCharges })
     }
   }
@@ -2224,6 +2227,7 @@ export default class COActor extends Actor {
       tactical = undefined, // Values : confident, precise, violent
       hasAttackSuccessThreshold = false,
       attackSuccessThreshold = undefined,
+      maneuver = undefined, // Manœuvre faite avec cette attaque, cf. WeaponManeuver
     } = {},
   ) {
     const options = {
@@ -2259,6 +2263,7 @@ export default class COActor extends Actor {
       tactical,
       hasAttackSuccessThreshold,
       attackSuccessThreshold,
+      maneuver,
     }
     /**
      * A hook event that fires before the roll is made.
@@ -2351,6 +2356,10 @@ export default class COActor extends Actor {
 
     // Gestion du critique de l'attaque
     critical = resolveCriticalThreshold(critical, this.system.combat.crit.value)
+    if (maneuver) {
+      critical = Math.max(16, critical - maneuver.criticalBonus)
+      skillMalus += maneuver.malus
+    }
 
     // Récupération du tooltip du critique
     criticalTooltip = this.system.combat.crit.tooltipValue
@@ -2396,6 +2405,10 @@ export default class COActor extends Actor {
     if (item.type === SYSTEM.ITEM_TYPE.equipment.id && item.system.subtype === SYSTEM.EQUIPMENT_SUBTYPES.weapon.id) {
       if (!this.isTrainedWithWeapon(item.id)) malusDices += 1
     }
+
+    // Modificateurs propres aux manœuvres
+    if (maneuver && this.system.hasBonusDiceForAttack(SYSTEM.MODIFIERS_TARGET.maneuver.id)) bonusDices += 1
+    if (maneuver && this.system.hasMalusDiceForAttack(SYSTEM.MODIFIERS_TARGET.maneuver.id)) malusDices += 1
 
     // Immobilisé : dé malus aux tests d'attaque
     if (this.isImmobilized) malusDices += 1
@@ -2650,6 +2663,7 @@ export default class COActor extends Actor {
     // Rolls contient le jet d'attaque et le jet de dommages si le type est "attack"
     let rolls = await COAttackRoll.prompt(dialogContext, { withDialog: withDialog })
     if (!rolls) return null
+    if (maneuver) WeaponManeuver.markRolls(maneuver, rolls)
 
     /**
      * A hook event that fires after the roll is made.
@@ -2679,6 +2693,7 @@ export default class COActor extends Actor {
     if (targets && targets.length > 0) {
       if (type === "attack") {
         targetResults = Utils.computeTargetResults(targets, difficultyTooltip, rolls[0].total, results[0], { actionType })
+        if (maneuver?.ignoreDr) targetResults = targetResults.map((result) => ({ ...result, appliedDrChecked: false }))
         rolls[0].options.targetResults = targetResults
         if (rolls[1]) rolls[1].options.targetResults = targetResults
       } else if (type === "damage") {
@@ -2713,6 +2728,15 @@ export default class COActor extends Actor {
       effectiveCustomEffect = { ...customEffect, statuses: new Set(selectedStatuses) }
     }
 
+    // L'effet d'une manœuvre se pose depuis la carte, à la place de celui de l'arme, que le resolver pose lui-même
+    let effectData = { customEffect: effectiveCustomEffect, additionalEffect }
+    const maneuverEffect = maneuver ? await WeaponManeuver.prepareEffect(this, maneuver, targetResults[0]?.isCritical ?? results[0].isCritical) : null
+    if (maneuverEffect) {
+      const { note, ...data } = maneuverEffect
+      effectData = data
+      Object.assign(rolls[0].options, { maneuverEffect: true, note })
+    }
+
     // Jet d'attaque
     if (type === "attack") {
       // Affichage du jet d'attaque
@@ -2727,8 +2751,7 @@ export default class COActor extends Actor {
             targetResults,
             result: results[0],
             linkedRoll,
-            customEffect: effectiveCustomEffect,
-            additionalEffect,
+            ...effectData,
             selectedStatuses,
             oppositeValue: oppositeRoll ? difficultyTooltip : null,
           },
@@ -2786,9 +2809,9 @@ export default class COActor extends Actor {
       )
     }
 
-    // Si l'attaque a lieu avec une arme qui a la propriété "reloadable", on consomme une munition
+    // Si l'attaque a lieu avec une arme qui a la propriété "reloadable", on consomme une munition, ou plus selon la manœuvre
     if (item.system.properties.reloadable) {
-      await this.consumeAmmunition(item)
+      await this.consumeAmmunition(item, getAmmunitionCost(maneuver?.ammunition, item.system.charges))
     }
 
     return { results, selectedStatuses, targetResults }
@@ -2841,11 +2864,11 @@ export default class COActor extends Actor {
 
   /**
    * Lance une manœuvre de combat. Selon sa déclaration, c'est un test opposé contre l'attaque au contact de la cible, sans réussite critique (COF2 p. 217),
-   * ou une attaque contre sa DEF (COC2 p. 90). La cible d'un test opposé répond depuis la carte de tchat.
+   * une attaque contre sa DEF, ou l'attaque d'une arme (COC2 p. 90). La cible d'un test opposé répond depuis la carte de tchat.
    *
    * @param {string} maneuverId Identifiant de la manœuvre dans `game.system.CONST.maneuvers`.
    * @param {import("../helpers/maneuver-handler.mjs").ManeuverOptions} [options={}]
-   * @returns {Promise<ChatMessage|null>} La carte du test, ou `null` si la manœuvre est impossible.
+   * @returns {Promise<ChatMessage|boolean|null>} La carte du test, `true` pour l'attaque d'une arme, ou une valeur vide si rien n'a été lancé.
    */
   async rollManeuver(maneuverId, options = {}) {
     return ManeuverHandler.roll(this, maneuverId, options)

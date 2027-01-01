@@ -2,11 +2,15 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import {
   computeManeuverModifiers,
+  countTrailing,
+  getAmmunitionCost,
   getAttackTypes,
+  getBestAbility,
   getKnockoutTest,
   getPushDistance,
   getSizeModifier,
   getThrowDistance,
+  hasPersistentEffect,
   isAgainstDefense,
   resolveManeuverEffect,
 } from "../module/helpers/maneuvers.mjs"
@@ -122,4 +126,41 @@ test("projeter : FOR + 3 m, pour le seul effet qui projette", () => {
   assert.equal(getThrowDistance(resolveManeuverEffect(maneuver), abilities), 0)
   assert.equal(getThrowDistance(thrown, { for: -5 }), 0)
   assert.equal(getThrowDistance(null, abilities), 0)
+})
+
+test("capacités : elles réduisent le malus sans le changer en bonus", () => {
+  const stun = { id: "stun", modifier: -5 }
+  assert.equal(total(stun, { capacity: 3 }), -2)
+  assert.equal(total(stun, { capacity: 8 }), 0)
+  assert.equal(total({ id: "distract" }, { capacity: 3 }), 0)
+})
+
+test("un effet sans état, modificateur ni durée illimitée ne se pose pas", () => {
+  assert.equal(hasPersistentEffect(null), false)
+  assert.equal(hasPersistentEffect({ ignoreDr: true }), false)
+  assert.equal(hasPersistentEffect({ statuses: [] }), false)
+  assert.equal(hasPersistentEffect({ statuses: ["blind"] }), true)
+  assert.equal(hasPersistentEffect({ modifiers: [{}] }), true)
+  assert.equal(hasPersistentEffect({ lasting: true }), true)
+})
+
+test("meilleure caractéristique permise, la première à égalité", () => {
+  assert.equal(getBestAbility({ for: 1, agi: 3 }, ["for", "agi"]), "agi")
+  assert.equal(getBestAbility({ for: 2, agi: 2 }, ["for", "agi"]), "for")
+  assert.equal(getBestAbility({ for: 1, agi: 3 }, ["for"]), "for")
+  assert.equal(getBestAbility({ for: -2, agi: -1 }, ["for", "agi"]), "agi")
+})
+
+test("échecs consécutifs : seuls ceux de la fin comptent", () => {
+  assert.equal(countTrailing([]), 0)
+  assert.equal(countTrailing([true, true]), 2)
+  assert.equal(countTrailing([true, false, true]), 1)
+  assert.equal(countTrailing([true, false]), 0)
+})
+
+test("munitions : une, tout le chargeur, ou sa moitié arrondie au supérieur", () => {
+  assert.equal(getAmmunitionCost(null, { current: 10, max: 15 }), 1)
+  assert.equal(getAmmunitionCost("all", { current: 10, max: 15 }), 10)
+  assert.equal(getAmmunitionCost("half", { current: 10, max: 15 }), 8)
+  assert.equal(getAmmunitionCost("half", { current: 5, max: 15 }), 5)
 })

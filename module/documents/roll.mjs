@@ -31,7 +31,7 @@ export class CORoll extends Roll {
       const total = Math.ceil(roll.total)
       const isCritical = diceResult >= roll.options.critical
       const luckyPointUsed = roll.options?.luckyPointUsed || false
-      const isFumble = diceResult === 1 && !luckyPointUsed
+      const isFumble = diceResult <= (roll.options.fumble ?? 1) && !luckyPointUsed
       let difficulty = roll.options.difficulty
       let isSuccess
       let isFailure

@@ -7,12 +7,23 @@
       {{/each}}
     </fieldset>
   {{/if}}
-  <fieldset>
-    <legend>{{localize "CO.maneuver.attackType"}}</legend>
-    {{#each attackTypes as |type|}}
-      <label><input type="radio" name="attackType" value="{{type.id}}" {{checked type.checked}} /> {{localize type.label}} <strong>{{type.value}}</strong></label>
-    {{/each}}
-  </fieldset>
+  {{#if attackTypes.length}}
+    <fieldset>
+      <legend>{{localize "CO.maneuver.attackType"}}</legend>
+      {{#each attackTypes as |type|}}
+        <label><input type="radio" name="attackType" value="{{type.id}}" {{checked type.checked}} /> {{localize type.label}} <strong>{{type.value}}</strong></label>
+      {{/each}}
+    </fieldset>
+  {{/if}}
+  {{#if weapons.length}}
+    <fieldset>
+      <legend>{{localize "CO.maneuver.weapon"}}</legend>
+      {{#each weapons as |weapon|}}
+        <label><input type="radio" name="weapon" value="{{weapon.id}}" {{checked weapon.checked}} /> {{weapon.name}} <strong>{{weapon.score}}</strong></label>
+      {{/each}}
+    </fieldset>
+  {{/if}}
+  {{#if missingWeapon}}<p class="hint">{{localize "CO.maneuver.missingWeapon"}}</p>{{/if}}
   {{#if showFinesse}}
     <label><input type="checkbox" name="finesse" {{checked choices.finesse}} /> {{localize "CO.maneuver.finesse"}}</label>
   {{/if}}

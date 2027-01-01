@@ -134,9 +134,9 @@ export default class ActionMessageData extends BaseMessageData {
       // Bouton "Appliquer les effets" pour les jets opposés sans dommages et les manœuvres
       const hasCustomEffect = message.system.customEffect && message.system.additionalEffect?.active
       const hasLinkedDamage = message.system.linkedRoll && Object.keys(message.system.linkedRoll).length > 0
-      const isManeuver = Boolean(message.rolls?.[0]?.options?.maneuver)
+      const isManeuver = Boolean(message.rolls?.[0]?.options?.maneuverEffect)
       const hasOpposedRoll = !!message.system.oppositeValue || isManeuver
-      if (hasCustomEffect && !hasLinkedDamage && hasOpposedRoll && !message.system.effectsApplied) {
+      if (hasCustomEffect && (!hasLinkedDamage || isManeuver) && hasOpposedRoll && !message.system.effectsApplied) {
         const targetResults = message.system.targetResults ?? []
         // Sans cible remplissant la condition de l'effet, le bouton ne poserait rien
         const isApplicable = (result) => Resolver.shouldManageAdditionalEffect(result, message.system.additionalEffect)
@@ -178,6 +178,8 @@ export default class ActionMessageData extends BaseMessageData {
       // Restaure l'état persisté (multiplicateurs, crit et RD) et calcule les dommages ajustés pour chaque cible
       const total = parseInt(html.querySelector(".damage-card")?.dataset.total) || 0
       const cof2Critical = Boolean(game.system.CONST.rules.cof2Critical)
+      // Une manœuvre peut réduire les dommages : son multiplicateur remplace celui du résultat
+      const damageMultiplier = message.rolls?.[0]?.options?.damageMultiplier
       const damageTargetResults = message.system.targetResults ?? []
       damageTargetResults.forEach((tr) => {
         const row = html.querySelector(`.apply-target-row[data-target-uuid="${tr.uuid}"][data-source="targeted"]`)
@@ -197,7 +199,7 @@ export default class ActionMessageData extends BaseMessageData {
         }
 
         // Multiplicateur par défaut basé sur le résultat (en COF2, le critique est géré par la case Crit)
-        const defaultMultiplier = tr.isFailure || tr.isTie ? 0 : !cof2Critical && tr.isCritical ? 2 : 1
+        const defaultMultiplier = tr.isFailure || tr.isTie ? 0 : (damageMultiplier ?? (!cof2Critical && tr.isCritical ? 2 : 1))
 
         // Si une valeur a été forcée manuellement, restaure le mode manuel
         if (tr.forcedDamage !== null && tr.forcedDamage !== undefined) {
@@ -300,7 +302,7 @@ export default class ActionMessageData extends BaseMessageData {
                       return dtr
                     })
                     const dmgUpdateData = { "system.targetResults": updatedDamageTargetResults }
-                    if (message.system.customEffect && message.system.additionalEffect?.active && !damageMessage.system.customEffect) {
+                    if (message.system.customEffect && message.system.additionalEffect?.active && !damageMessage.system.customEffect && !rolls[0].options.maneuverEffect) {
                       dmgUpdateData["system.customEffect"] = message.system.customEffect
                       dmgUpdateData["system.additionalEffect"] = message.system.additionalEffect
                     }
@@ -327,7 +329,7 @@ export default class ActionMessageData extends BaseMessageData {
                   isOpposedOrAuto: damageRoll.options?.isOpposedOrAuto ?? false,
                 }
                 if (currentTargetResults.length > 0) damageSystem.targetResults = newTargetResults
-                if (message.system.customEffect && message.system.additionalEffect?.active) {
+                if (message.system.customEffect && message.system.additionalEffect?.active && !rolls[0].options.maneuverEffect) {
                   damageSystem.customEffect = message.system.customEffect
                   damageSystem.additionalEffect = message.system.additionalEffect
                 }
@@ -341,7 +343,7 @@ export default class ActionMessageData extends BaseMessageData {
             // Gestion des custom effects
             // Les effets sont gérés via le message de dégâts (bouton "Appliquer DM") quand un tel message existe
             // ou via la carte elle-même (bouton "Appliquer les effets") pour un jet opposé ou une manœuvre
-            const hasOpposedRoll = !!message.system.oppositeValue || Boolean(rolls[0].options.maneuver)
+            const hasOpposedRoll = !!message.system.oppositeValue || Boolean(rolls[0].options.maneuverEffect)
             const customEffect = message.system.customEffect
             const additionalEffect = message.system.additionalEffect
             const damageCardWillHandleEffect = hasOpposedRoll || (hasLinkedRoll && (!!message.system.linkedDamageMessageId || game.settings.get("co2", "useComboRolls")))

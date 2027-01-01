@@ -6,6 +6,7 @@ const { HandlebarsApplicationMixin } = foundry.applications.api
 
 /** Attaques utilisables : au contact, à distance ou magique si le MJ le valide (COF2 p. 218). Une manœuvre peut en restreindre la liste. */
 const ATTACK_TYPES = [
+  { id: "unarmed", label: "CO.maneuver.unarmed" },
   { id: "melee", label: "CO.combat.long.melee" },
   { id: "ranged", label: "CO.combat.long.ranged" },
   { id: "magical", label: "CO.combat.long.magic" },
@@ -88,7 +89,10 @@ export default class COManeuverWindow extends HandlebarsApplicationMixin(foundry
     const context = await super._prepareContext(options)
     const maneuver = ManeuverHandler.get(this.maneuverId)
     const target = ManeuverHandler.getTarget(this.actor)
+    const targets = maneuver.multipleTargets ? [...game.user.targets].filter((token) => token.actor) : []
     const prepared = ManeuverHandler.prepare(this.actor, maneuver, target, this.choices)
+    const hasTarget = maneuver.multipleTargets ? targets.length > 0 : Boolean(target)
+    const canRoll = hasTarget && (!maneuver.weapon || Boolean(prepared.weapon))
     const bludgeoning = this.choices.bludgeoning ?? ManeuverHandler.hasBludgeoningWeapon(this.actor)
     const isMelee = prepared.attackType === "melee"
     const bonus = prepared.attack + prepared.total
@@ -96,14 +100,19 @@ export default class COManeuverWindow extends HandlebarsApplicationMixin(foundry
     const finesse = prepared.modifiers.find(({ id }) => id === "finesse")?.value ?? 0
 
     return Object.assign(context, {
-      target,
+      target: targets.length > 0 ? { name: targets.map(({ name }) => name).join(", "), img: null } : target,
+      noTarget: maneuver.multipleTargets ? "CO.maneuver.noTargets" : "CO.maneuver.noTarget",
       maneuvers: game.system.CONST.maneuvers.map((entry) => this.#prepareTile(entry, target)),
       choices: this.choices,
-      attackTypes: ATTACK_TYPES.filter(({ id }) => getAttackTypes(maneuver).includes(id)).map((type) => ({
-        ...type,
-        value: signed(ManeuverHandler.getAttack(this.actor, type.id).attack + (type.id === "melee" ? finesse : 0)),
-        checked: type.id === prepared.attackType,
-      })),
+      weapons: prepared.weapons.map((weapon) => ({ ...weapon, score: signed(weapon.score), checked: weapon.id === prepared.weapon.id })),
+      missingWeapon: Boolean(maneuver.weapon) && !prepared.weapon,
+      attackTypes: (maneuver.weapon ? [] : ATTACK_TYPES)
+        .filter(({ id }) => getAttackTypes(maneuver).includes(id))
+        .map((type) => ({
+          ...type,
+          value: signed(ManeuverHandler.getAttack(this.actor, type.id).attack + (type.id === "melee" ? finesse : 0)),
+          checked: type.id === prepared.attackType,
+        })),
       effects: maneuver.choices?.map((choice, index) => ({
         ...choice,
         checked: maneuver.choices.some(({ id }) => id === this.choices.choice) ? choice.id === this.choices.choice : index === 0,
@@ -115,14 +124,14 @@ export default class COManeuverWindow extends HandlebarsApplicationMixin(foundry
       bludgeoning,
       description: maneuver.description,
       rows: [
-        { label: `CO.combat.long.${prepared.combatKey}`, value: signed(prepared.attack + finesse) },
+        { label: prepared.weapon?.name ?? `CO.combat.long.${prepared.combatKey}`, value: signed(prepared.attack + finesse) },
         ...prepared.modifiers.filter(({ id }) => id !== "finesse").map(({ id, value }) => ({ label: ManeuverHandler.getModifierLabel(maneuver, id), value: signed(value) })),
       ],
       formula: bonus === 0 ? prepared.formula : `${prepared.formula} ${signed(bonus)}`,
       attempts: prepared.attempts,
       canResetAttempts: prepared.attempts > 0 && game.user.isGM,
       hints: this.#prepareHints(maneuver, prepared),
-      buttons: [{ type: "submit", icon: "fa-solid fa-dice-d20", label: "CO.maneuver.roll", disabled: !target }],
+      buttons: [{ type: "submit", icon: "fa-solid fa-dice-d20", label: "CO.maneuver.roll", disabled: !canRoll }],
     })
   }
 
@@ -177,7 +186,7 @@ export default class COManeuverWindow extends HandlebarsApplicationMixin(foundry
     super._onChangeForm(formConfig, event)
     this.#readForm()
     // Le pied de fenêtre n'est pas redessiné : le clic qui valide un champ doit encore trouver son bouton
-    this.render({ parts: ["attackType", "finesse"].includes(event.target.name) ? ["maneuvers", "options", "summary"] : ["maneuvers", "summary"] })
+    this.render({ parts: ["attackType", "finesse", "weapon"].includes(event.target.name) ? ["maneuvers", "options", "summary"] : ["maneuvers", "summary"] })
   }
 
   /** Lit les options affichées. Celles que la manœuvre n'affiche pas gardent leur valeur. */

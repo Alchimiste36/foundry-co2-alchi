@@ -3,6 +3,7 @@ import { COAttackRoll, CORoll } from "../documents/roll.mjs"
 import CustomEffectData from "../models/schemas/custom-effect.mjs"
 import { resolveCriticalThreshold } from "./critical-threshold.mjs"
 import { cleanFormulaSigns } from "./formula-signs.mjs"
+import ManeuverHold from "./maneuver-hold.mjs"
 import {
   NO_CRITICAL,
   REPETITION_STEP,
@@ -12,11 +13,13 @@ import {
   getPushDistance,
   getSizeModifier,
   getThrowDistance,
+  hasPersistentEffect,
   isAgainstDefense,
   resolveManeuverEffect,
 } from "./maneuvers.mjs"
 import Utils from "./utils.mjs"
 import { getWeaponChoices } from "./weapon-damage.mjs"
+import WeaponManeuver from "./weapon-maneuver.mjs"
 
 /** Clé du compteur de tentatives des tests faits pour ne pas être assommé */
 const KNOCKOUT_KEY = "knockout"
@@ -33,7 +36,8 @@ const KNOCKOUT_DURATION = "1d6"
  * @property {string|null} tokenId
  *
  * @typedef {object} ManeuverOptions
- * @property {"melee"|"ranged"|"magical"} [attackType="melee"] Attaque utilisée par l'attaquant. Si la manœuvre ne la permet pas, la première qu'elle permet.
+ * @property {"unarmed"|"melee"|"ranged"|"magical"} [attackType="melee"] Attaque utilisée par l'attaquant. Si la manœuvre ne la permet pas, la première qu'elle permet.
+ * @property {string} [weapon] Arme choisie, pour une manœuvre faite avec une arme (cf. WeaponManeuver.getWeapons). La première par défaut.
  * @property {boolean} [finesse=false] L'AGI remplace la FOR, au contact seulement.
  * @property {boolean} [quadruped=false] La cible est un quadrupède.
  * @property {boolean} [cornered=false] La cible est acculée.
@@ -150,12 +154,25 @@ export default class ManeuverHandler {
   /**
    * Bonus d'attaque d'un acteur pour un type d'attaque.
    * @param {COActor} actor
-   * @param {"melee"|"ranged"|"magical"} attackType
+   * @param {"unarmed"|"melee"|"ranged"|"magical"} attackType
    * @returns {{ combatKey: string, attack: number }} Clé de `system.combat` et bonus total.
    */
   static getAttack(actor, attackType) {
+    if (attackType === "unarmed") attackType = SYSTEM.ACTION_TYPES.melee.id
     const combatKey = attackType === SYSTEM.ACTION_TYPES.magical.id ? "magic" : attackType
     return { combatKey, attack: actor.getAttackScore(attackType) }
+  }
+
+  /**
+   * Bonus des capacités qui réduisent le malus d'une manœuvre : modificateurs de combat d'une cible déclarée par le module de contenu.
+   * @param {COActor} actor
+   * @param {import("./maneuvers.mjs").Maneuver} maneuver
+   * @param {string} attackType
+   * @returns {number}
+   */
+  static getCapacityBonus(actor, maneuver, attackType) {
+    const target = maneuver.modifierTarget ?? `maneuver${attackType.capitalize()}`
+    return actor.system.computeTotalModifiersByTarget(actor.system.combatModifiers, target).total
   }
 
   /**
@@ -170,12 +187,16 @@ export default class ManeuverHandler {
     actor,
     maneuver,
     target,
-    { attackType = SYSTEM.ACTION_TYPES.melee.id, finesse = false, quadruped = false, cornered = false, bludgeoning, choice, attempts, freeModifier = 0 } = {},
+    { attackType = SYSTEM.ACTION_TYPES.melee.id, finesse = false, quadruped = false, cornered = false, bludgeoning, choice, attempts, weapon: weaponId, freeModifier = 0 } = {},
   ) {
     const abilities = actor.getRollData()
     const attackTypes = getAttackTypes(maneuver)
     if (!attackTypes.includes(attackType)) attackType = attackTypes[0]
+    const weapons = maneuver.weapon ? WeaponManeuver.getWeapons(actor, maneuver) : []
+    const weapon = weapons.find(({ id }) => id === weaponId) ?? weapons[0] ?? null
+    if (weapon) attackType = weapon.type
     const { combatKey, attack } = ManeuverHandler.getAttack(actor, attackType)
+    const actionType = attackType === "unarmed" ? SYSTEM.ACTION_TYPES.melee.id : attackType
 
     const againstDefense = isAgainstDefense(maneuver)
     const combatant = target ? ManeuverHandler.getCombatant(target.actor, target.tokenId) : null
@@ -191,6 +212,7 @@ export default class ManeuverHandler {
       quadruped,
       finesse: finesse && !againstDefense && attackType === SYSTEM.ACTION_TYPES.melee.id,
       meleeAbility: actor.system.combat.melee.ability || undefined,
+      capacity: ManeuverHandler.getCapacityBonus(actor, maneuver, attackType),
       freeModifier,
     })
 
@@ -200,13 +222,16 @@ export default class ManeuverHandler {
     const effect = resolveManeuverEffect(maneuver, { choice, cornered, abilities })
     return {
       attackType,
+      actionType,
+      weapons,
+      weapon,
       combatKey,
       combatant,
-      attack,
+      attack: weapon?.score ?? attack,
       attempts,
       modifiers,
       total,
-      ...actor.getAttackDice(attackType, { maneuver: true }),
+      ...actor.getAttackDice(actionType, { maneuver: true }),
       effect,
       distance: getPushDistance(maneuver, abilities),
       throwDistance: getThrowDistance(effect, abilities),
@@ -222,11 +247,12 @@ export default class ManeuverHandler {
    * @param {COActor} actor L'attaquant.
    * @param {string} maneuverId
    * @param {ManeuverOptions} [options={}]
-   * @returns {Promise<ChatMessage|null>} La carte du test, ou `null` si la manœuvre est impossible.
+   * @returns {Promise<ChatMessage|boolean|null>} La carte du test, `true` pour l'attaque d'une arme, ou une valeur vide si rien n'a été lancé.
    */
   static async roll(actor, maneuverId, options = {}) {
     const maneuver = ManeuverHandler.get(maneuverId)
     if (!maneuver) return null
+    if (maneuver.weapon) return WeaponManeuver.start(actor, maneuver, options)
     const label = game.i18n.localize(maneuver.label)
     const target = ManeuverHandler.getTarget(actor)
     if (!target) {
@@ -235,14 +261,14 @@ export default class ManeuverHandler {
     }
 
     const prepared = ManeuverHandler.prepare(actor, maneuver, target, options)
-    const { attackType, combatKey, combatant, attack, modifiers, total, dice, formula, distance, throwDistance, canHold, knockout } = prepared
+    const { actionType, combatKey, combatant, attack, modifiers, total, dice, formula, distance, throwDistance, canHold, knockout } = prepared
     const roll = new COAttackRoll(cleanFormulaSigns(`${formula} + ${attack}${total ? ` + ${total}` : ""}`), actor.getRollData())
     await roll.evaluate()
 
     // Contre la DEF, le résultat est connu tout de suite, et une réussite critique change l'effet
     const againstDefense = isAgainstDefense(maneuver)
     const critical = againstDefense ? resolveCriticalThreshold(undefined, actor.system.combat.crit.value) : NO_CRITICAL
-    const targetResult = againstDefense ? ManeuverHandler.#resolveAgainstDefense(roll, target, critical, attackType) : null
+    const targetResult = againstDefense ? ManeuverHandler.resolveAgainstDefense(roll, target, critical, actionType) : null
     const effect = targetResult?.isCritical ? resolveManeuverEffect(maneuver, { choice: options.choice, abilities: actor.getRollData(), isCritical: true }) : prepared.effect
 
     const subtitle = [game.i18n.localize("CO.maneuver.label")]
@@ -250,7 +276,7 @@ export default class ManeuverHandler {
     if (throwDistance) subtitle.push(game.i18n.format("CO.maneuver.throwDistance", { distance: throwDistance }))
     if (effect?.label) subtitle.push(game.i18n.localize(effect.label))
 
-    const message = await ManeuverHandler.#createMessage({
+    const message = await ManeuverHandler.createMessage({
       actor,
       maneuver,
       target,
@@ -260,14 +286,22 @@ export default class ManeuverHandler {
       oppositeValue: againstDefense ? null : "@oppose.atc",
       targetResult,
       actionName: subtitle.join(" - "),
-      actionType: attackType,
+      actionType,
       rollMode: options.rollMode,
       tooltip: [
         Utils.getTooltip(game.i18n.localize(`CO.combat.long.${combatKey}`), attack),
         ...modifiers.map(({ id, value }) => Utils.getTooltip(game.i18n.localize(ManeuverHandler.getModifierLabel(maneuver, id)), value > 0 ? `+${value}` : value)),
       ].join(""),
       // Pas de réussite critique pour une manœuvre résolue par un test opposé (COF2 p. 217)
-      rollOptions: { critical, noCritical: !againstDefense, canHold, knockout, choice: effect?.id ?? null, note: effect?.note ?? null },
+      rollOptions: {
+        critical,
+        noCritical: !againstDefense,
+        canHold,
+        knockout,
+        choice: effect?.id ?? null,
+        note: effect?.note ?? null,
+        previous: ManeuverHold.getPrevious(actor, maneuver, target),
+      },
     })
     if (!againstDefense) await ManeuverHandler.recordAttempt(combatant, maneuver.id)
     return message
@@ -282,22 +316,25 @@ export default class ManeuverHandler {
    * @param {string} actionType Attaque utilisée.
    * @returns {object} Entrée de `targetResults`.
    */
-  static #resolveAgainstDefense(roll, target, critical, actionType) {
+  static resolveAgainstDefense(roll, target, critical, actionType) {
     roll.options = { type: "attack", critical }
     const [result] = Utils.computeTargetResults([target], "@cible.def", roll.total, CORoll.analyseRollResult(roll), { actionType })
     return { ...result, img: target.img }
   }
 
   /**
-   * Publie la carte du test. La cible y répond à un test opposé comme à tout autre ; contre la DEF, le résultat y est déjà.
+   * Publie la carte d'un test. La cible y répond à un test opposé comme à tout autre ; contre la DEF, le résultat y est déjà.
+   * Sans `oppositeValue` ni `targetResult`, c'est un test contre une `difficulty`, sans cible.
    */
-  static async #createMessage({ actor, maneuver, target, roll, dice, effect, oppositeValue, targetResult, actionName, actionType, rollMode, tooltip, rollOptions }) {
+  static async createMessage({ actor, maneuver, target, roll, dice, effect, oppositeValue, targetResult, difficulty, actionName, actionType, rollMode, tooltip, rollOptions }) {
     const label = game.i18n.localize(maneuver.label)
     const displayDifficulty = game.settings.get("co2", "displayDifficulty")
     // La carte attend une formule ; une cible touchée automatiquement n'a pas de difficulté
-    const difficulty = oppositeValue ?? targetResult.difficulty?.toString() ?? null
-    const targetResults = [
-      targetResult ?? {
+    difficulty = oppositeValue ?? targetResult?.difficulty?.toString() ?? difficulty ?? null
+    const targetResults = []
+    if (targetResult) targetResults.push(targetResult)
+    else if (oppositeValue) {
+      targetResults.push({
         uuid: target.uuid,
         name: target.name,
         img: target.img,
@@ -307,8 +344,8 @@ export default class ManeuverHandler {
         isCritical: false,
         isFumble: false,
         needsOppositeRoll: true,
-      },
-    ]
+      })
+    }
     roll.options = {
       actorId: actor.id,
       rollMode: rollMode ?? game.settings.get("core", "messageMode"),
@@ -322,7 +359,7 @@ export default class ManeuverHandler {
       dice,
       bonus: 0,
       oppositeRoll: Boolean(oppositeValue),
-      oppositeTarget: target.uuid,
+      oppositeTarget: target?.uuid ?? null,
       oppositeValue,
       hasLuckyPoints: actor.hasLuckyPoints,
       useDifficulty: true,
@@ -332,27 +369,47 @@ export default class ManeuverHandler {
       tactical: "none",
       formulaAttackTooltip: tooltip,
       targetResults,
+      maneuverEffect: hasPersistentEffect(effect),
       ...rollOptions,
     }
 
     const system = {
       subtype: "attack",
-      targets: [target.uuid],
+      targets: target ? [target.uuid] : [],
       targetResults,
       result: CORoll.analyseRollResult(roll),
       linkedRoll: null,
       oppositeValue,
     }
-    if (effect) {
-      const customEffect = await ManeuverHandler.#createEffect(actor, maneuver, effect)
-      system.customEffect = customEffect.toObject()
-      system.additionalEffect = { active: true, applyOn: SYSTEM.RESOLVER_RESULT.success.id, duration: customEffect.duration, unit: customEffect.unit }
-    }
+    if (hasPersistentEffect(effect)) Object.assign(system, await ManeuverHandler.prepareEffectData(actor, maneuver, effect))
 
     return roll.toMessage(
       { speaker: ChatMessage.getSpeaker({ actor, scene: canvas.scene }), style: CONST.CHAT_MESSAGE_STYLES.OTHER, type: "action", system },
       { messageMode: roll.options.rollMode },
     )
+  }
+
+  /**
+   * Effet d'une manœuvre et condition de sa pose, au format d'une carte de tchat.
+   * @returns {Promise<{ customEffect: object, additionalEffect: object }>}
+   */
+  static async prepareEffectData(actor, maneuver, effect) {
+    const customEffect = await ManeuverHandler.createEffect(actor, maneuver, effect)
+    return {
+      customEffect: customEffect.toObject(),
+      additionalEffect: { active: true, applyOn: SYSTEM.RESOLVER_RESULT.success.id, duration: customEffect.duration, unit: customEffect.unit },
+    }
+  }
+
+  /**
+   * Identifiant de l'effet qu'un attaquant pose avec une manœuvre.
+   * @param {COActor} actor
+   * @param {{ id: string }} maneuver
+   * @param {{ id?: string }} effect
+   * @returns {string}
+   */
+  static getEffectSlug(actor, maneuver, effect) {
+    return [actor.id, "maneuver", maneuver.id, effect.id].filter(Boolean).join(".").slugify()
   }
 
   /**
@@ -363,7 +420,7 @@ export default class ManeuverHandler {
    * @param {import("./maneuvers.mjs").ManeuverEffect} effect
    * @returns {Promise<CustomEffectData>}
    */
-  static async #createEffect(actor, maneuver, effect) {
+  static async createEffect(actor, maneuver, effect) {
     return new CustomEffectData({
       name: game.i18n.localize(maneuver.effectLabel ?? maneuver.label),
       source: actor.uuid,
@@ -379,7 +436,7 @@ export default class ManeuverHandler {
         value: String(value),
       })),
       formula: "",
-      slug: [actor.id, "maneuver", maneuver.id, effect.id].filter(Boolean).join(".").slugify(),
+      slug: ManeuverHandler.getEffectSlug(actor, maneuver, effect),
     })
   }
 
@@ -427,7 +484,7 @@ export default class ManeuverHandler {
     })
     if (!test) return null
 
-    return ManeuverHandler.#createMessage({
+    return ManeuverHandler.createMessage({
       actor,
       maneuver,
       target: { actor: targetActor, uuid: result.uuid, name: result.name, img: result.img },
@@ -544,13 +601,11 @@ export default class ManeuverHandler {
    * @param {HTMLElement} html
    */
   static addFollowUps(message, html) {
-    const { maneuver: maneuverId, canHold, choice, note } = message.rolls?.[0]?.options ?? {}
+    const { maneuver: maneuverId, canHold, choice, note, step } = message.rolls?.[0]?.options ?? {}
     const maneuver = maneuverId && ManeuverHandler.get(maneuverId)
     const [result] = message.system.targetResults ?? []
     const footer = html.querySelector(".card-footer")
-    if (!maneuver || !footer || !result?.isSuccess) return
-    const targetActor = fromUuidSync(result.uuid)
-    if (!targetActor) return
+    if (!maneuver || !footer) return
 
     const addButton = (icon, label, callback) => {
       const button = document.createElement("button")
@@ -572,13 +627,27 @@ export default class ManeuverHandler {
       footer.append(button)
     }
 
+    const addLine = (text) => {
+      const element = document.createElement("p")
+      element.classList.add("maneuver-note")
+      element.textContent = text
+      footer.append(element)
+    }
+
+    if (step && step !== "feint") return ManeuverHold.addStepFollowUps(message, maneuver, addButton, addLine)
+    WeaponManeuver.addFollowUps(message, maneuver, addButton)
+    const targetActor = !step && result?.isSuccess && fromUuidSync(result.uuid)
+    if (!targetActor) return
+
     const baseEffect = resolveManeuverEffect(maneuver, { choice })
-    ManeuverHandler.#addNote(message, baseEffect, note, footer)
+    ManeuverHandler.#addNote(message, baseEffect, note, addLine)
     ManeuverHandler.#addKnockoutChoices(message, maneuver, footer)
 
     const isAttacker = game.user.isGM || Boolean(message.getAssociatedActor()?.isOwner)
     if (canHold && maneuver.hold && isAttacker && !message.getFlag("co2", "released"))
       addButton("fa-solid fa-hand-back-fist", game.i18n.localize("CO.maneuver.hold"), () => ManeuverHandler.hold(message))
+
+    ManeuverHold.addFollowUps(message, maneuver, targetActor, addButton)
 
     // Mettre fin à l'effet, tant qu'il est présent sur la cible
     const { endLabel, endBy = "target" } = baseEffect ?? {}
@@ -594,19 +663,14 @@ export default class ManeuverHandler {
    * @param {ChatMessage} message
    * @param {import("./maneuvers.mjs").ManeuverEffect|null} effect
    * @param {string|null} [note] Clé de traduction.
-   * @param {HTMLElement} footer
+   * @param {Function} addLine
    */
-  static #addNote(message, effect, note, footer) {
+  static #addNote(message, effect, note, addLine) {
     if (!game.user.isGM && game.settings.get("co2", "displayDifficulty") !== "all") return
     const { customEffect } = message.system
     const hasDuration = customEffect && (effect?.duration || effect?.critical?.duration)
     const lines = [hasDuration ? customEffect.summary : "", note ? game.i18n.localize(note) : ""].filter(Boolean)
-    for (const line of lines) {
-      const element = document.createElement("p")
-      element.classList.add("maneuver-note")
-      element.textContent = line
-      footer.append(element)
-    }
+    for (const line of lines) addLine(line)
   }
 
   /**
@@ -654,7 +718,8 @@ export default class ManeuverHandler {
    */
   static refreshFollowUps(targetActor) {
     for (const message of game.messages) {
-      if (!message.rolls[0]?.options.maneuver || message.system.targetResults?.[0]?.uuid !== targetActor.uuid) continue
+      const options = message.rolls[0]?.options
+      if (!options?.maneuver || ![message.system.targetResults?.[0]?.uuid, options.held].includes(targetActor.uuid)) continue
       // Une carte pas encore chargée dans le tchat y serait ajoutée : elle se dessinera à jour en remontant le fil
       if (ui.chat.element?.querySelector(`.message[data-message-id="${message.id}"]`)) ui.chat.updateMessage(message)
     }

@@ -76,10 +76,10 @@ export class Resolver extends foundry.abstract.DataModel {
     }
   }
 
-  async resolve(actor, item, action, type) {
+  async resolve(actor, item, action, type, { maneuver } = {}) {
     switch (this.type) {
       case SYSTEM.RESOLVER_TYPE.attack.id:
-        return await this.attack(actor, item, action, type)
+        return await this.attack(actor, item, action, type, { maneuver })
       case SYSTEM.RESOLVER_TYPE.auto.id:
         return await this.auto(actor, item, action)
       case SYSTEM.RESOLVER_TYPE.heal.id:
@@ -149,7 +149,7 @@ export class Resolver extends foundry.abstract.DataModel {
    * @param {Action} action : l'action
    * @param {("attack"|"damage")} type : type de resolver
    */
-  async attack(actor, item, action, type) {
+  async attack(actor, item, action, type, { maneuver } = {}) {
     if (CONFIG.debug.co2?.resolvers) console.debug(Utils.log(`Resolver attack`), actor, item, action, type)
 
     let skillFormula = this.skill.formula
@@ -173,13 +173,15 @@ export class Resolver extends foundry.abstract.DataModel {
     const hasOptionalTargets = this.hasOptionalTargets()
 
     // Pour une action sans cible imposée, on autorise librement 0 à x cibles sélectionnées par l'utilisateur.
-    targets = this.getResolverTargets(actor, action.actionName, { allowTargetDependentDifficulty: true, difficultyFormula: this.skill.difficulty, item })
+    targets = maneuver?.multipleTargets
+      ? actor.acquireTargets(SYSTEM.RESOLVER_TARGET.multiple.id, SYSTEM.RESOLVER_SCOPE.all.id, this.getOptionalTargetCount(), maneuver.label)
+      : this.getResolverTargets(actor, action.actionName, { allowTargetDependentDifficulty: true, difficultyFormula: this.skill.difficulty, item })
 
     if (this.shouldBlockMissingTargets(targets)) {
       return false
     }
 
-    if (this.target.type === SYSTEM.RESOLVER_TARGET.single.id && targets.length > 1) {
+    if (this.target.type === SYSTEM.RESOLVER_TARGET.single.id && targets.length > 1 && !maneuver?.multipleTargets) {
       ui.notifications.warn(game.i18n.format("CO.notif.warningIncorrectTargets", { number: 1, action: action.actionName }))
       return false
     }
@@ -189,7 +191,9 @@ export class Resolver extends foundry.abstract.DataModel {
       return false
     }
 
-    const effectiveTargetType = hasOptionalTargets ? (targets.length > 0 ? SYSTEM.RESOLVER_TARGET.single.id : SYSTEM.RESOLVER_TARGET.none.id) : this.target.type
+    let effectiveTargetType = hasOptionalTargets ? (targets.length > 0 ? SYSTEM.RESOLVER_TARGET.single.id : SYSTEM.RESOLVER_TARGET.none.id) : this.target.type
+
+    if (maneuver?.multipleTargets) effectiveTargetType = SYSTEM.RESOLVER_TARGET.multiple.id
 
     if (CONFIG.debug.co2?.resolvers) console.debug(Utils.log("Resolver attack - Targets", targets))
 
@@ -198,7 +202,8 @@ export class Resolver extends foundry.abstract.DataModel {
     const attack = await actor.rollAttack(item, {
       auto: false,
       type,
-      actionName: action.label,
+      maneuver,
+      actionName: [maneuver?.label, action.label].filter(Boolean).join(" - "),
       actionType: action.type,
       chatFlavor: action.chatFlavor,
       skillFormula: skillFormulaEvaluated,
@@ -216,7 +221,7 @@ export class Resolver extends foundry.abstract.DataModel {
       hasAttackSuccessThreshold: this.hasAttackSuccessThreshold,
       attackSuccessThreshold: this.attackSuccessThreshold,
       targetType: effectiveTargetType,
-      targetScope: this.target.scope,
+      targetScope: maneuver?.multipleTargets ? SYSTEM.RESOLVER_SCOPE.all.id : this.target.scope,
       targets: targets,
     })
     if (!attack) return false
