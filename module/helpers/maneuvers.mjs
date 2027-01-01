@@ -1,5 +1,5 @@
 /**
- * Calcul du modificateur d'une manœuvre de combat (COF2 p. 217-218).
+ * Calcul du modificateur et de l'effet d'une manœuvre de combat (COF2 p. 217-218, COC2 p. 90-92).
  * Fonctions pures, sans dépendance à Foundry, pour être testables en dehors du jeu.
  *
  * Les manœuvres sont apportées par un module de contenu, dans `game.system.CONST.maneuvers`.
@@ -8,6 +8,9 @@
  * @property {string} id Identifiant, aussi utilisé comme clé du compteur de tentatives.
  * @property {string} label Clé de traduction du nom.
  * @property {string} [img] Image de la carte de tchat.
+ * @property {"opposed"|"defense"} [against="opposed"] Test opposé d'attaque (COF2), ou attaque contre la DEF de la cible (COC2). Contre la DEF, les réussites critiques comptent, mais ni la finesse ni la répétition.
+ * @property {("melee"|"ranged"|"magical")[]} [attackTypes] Attaques possibles, toutes par défaut.
+ * @property {string} [weapons] Clé de traduction des armes permises par le livre : un simple rappel dans la fenêtre.
  * @property {number} [modifier=0] Modificateur propre à la manœuvre.
  * @property {number} [quadrupedModifier] Modificateur qui le remplace contre un quadrupède.
  * @property {string} [ability] Caractéristique de l'attaquant ajoutée au test (Distraire : `cha`).
@@ -23,7 +26,12 @@
  * @typedef {object} ManeuverEffect
  * @property {string[]} [statuses] États posés.
  * @property {{ subtype: string, target: string, value: number }[]} [modifiers] Modificateurs posés.
- * @property {boolean} [lasting=false] L'effet dure jusqu'à ce qu'on y mette fin, au lieu d'un round.
+ * @property {boolean} [lasting=false] L'effet dure jusqu'à ce qu'on y mette fin.
+ * @property {string} [duration="1"] Durée, en nombre ou en dés (« 1d4 + 1 »).
+ * @property {"round"|"minute"} [unit="round"] Unité de la durée.
+ * @property {{ ability: string, bonus: number }} [throw] Distance de projection de la cible, en mètres : caractéristique de l'attaquant + bonus.
+ * @property {string} [note] Clé de traduction d'une précision affichée sur la carte d'une manœuvre réussie.
+ * @property {ManeuverEffect} [critical] Ce qui change sur une réussite critique.
  * @property {string} [endLabel] Clé de traduction du bouton qui y met fin, sur la carte de tchat.
  * @property {"target"|"attacker"} [endBy="target"] Qui peut y mettre fin, en plus du MJ.
  *
@@ -33,6 +41,9 @@
  * @property {"maneuver"|"quadruped"|"ability"|"finesse"|"size"|"repetition"|"free"} id
  * @property {number} value
  */
+
+/** Attaques possibles pour une manœuvre qui n'en précise aucune */
+const ATTACK_TYPES = ["melee", "ranged", "magical"]
 
 /** Modificateur par catégorie de taille d'écart */
 export const SIZE_STEP = 5
@@ -91,6 +102,38 @@ export function computeManeuverModifiers(
 }
 
 /**
+ * La manœuvre est-elle une attaque contre la DEF, et non un test opposé ?
+ *
+ * @param {Maneuver} maneuver
+ * @returns {boolean}
+ */
+export function isAgainstDefense(maneuver) {
+  return maneuver.against === "defense"
+}
+
+/**
+ * Attaques possibles pour une manœuvre.
+ *
+ * @param {Maneuver} maneuver
+ * @returns {string[]}
+ */
+export function getAttackTypes(maneuver) {
+  return maneuver.attackTypes ?? ATTACK_TYPES
+}
+
+/**
+ * Distance de projection de la cible, en mètres.
+ *
+ * @param {ManeuverEffect|null} effect
+ * @param {Record<string, number>} abilities Valeurs des caractéristiques de l'attaquant.
+ * @returns {number} 0 si l'effet ne projette pas.
+ */
+export function getThrowDistance(effect, abilities) {
+  if (!effect?.throw) return 0
+  return Math.max(0, (abilities[effect.throw.ability] ?? 0) + effect.throw.bonus)
+}
+
+/**
  * Recul imposé à la cible, en mètres.
  *
  * @param {Maneuver} maneuver
@@ -110,9 +153,16 @@ export function getPushDistance(maneuver, abilities) {
  * @param {string} [context.choice] Effet choisi, le premier de la liste par défaut.
  * @param {boolean} [context.cornered=false] La cible est-elle acculée ?
  * @param {Record<string, number>} [context.abilities={}] Valeurs des caractéristiques de l'attaquant.
+ * @param {boolean} [context.isCritical=false] Le test est-il une réussite critique ?
  * @returns {ManeuverEffect|ManeuverChoice|null} `null` si rien n'est à poser.
  */
-export function resolveManeuverEffect(maneuver, { choice, cornered = false, abilities = {} } = {}) {
+export function resolveManeuverEffect(maneuver, { choice, cornered = false, abilities = {}, isCritical = false } = {}) {
+  const effect = getBaseEffect(maneuver, { choice, cornered, abilities })
+  return isCritical && effect?.critical ? { ...effect, ...effect.critical } : effect
+}
+
+/** Effet d'une réussite simple. */
+function getBaseEffect(maneuver, { choice, cornered, abilities }) {
   if (maneuver.choices?.length > 0) return maneuver.choices.find(({ id }) => id === choice) ?? maneuver.choices[0]
   if (maneuver.push) {
     const distance = getPushDistance(maneuver, abilities)

@@ -9,6 +9,7 @@
   - Étourdir : contre une cible de niveau ou NC inférieur, la carte propose au MJ les cases « Cible surprise » et « Arme contondante ». La seconde reprend le choix fait dans la fenêtre des manœuvres. Si la cible est surprise, appliquer les effets lui demande aussi le test de Constitution qui lui évite d'être assommée.
   - Répétition : chaque tentative contre la même cible donne -5 aux suivantes pendant le combat, tous attaquants confondus. Le MJ peut remettre le compteur à zéro.
   - Modificateurs « Dé bonus » et « Dé malus » : nouvelle cible « Manœuvre ».
+  - Modules de contenu : une manœuvre déclarée avec `against: "defense"` est une attaque contre la DEF de la cible, avec réussites critiques, au lieu d'un test opposé (COC2, CTH). Elle peut aussi limiter les attaques possibles, rappeler les armes permises, tirer la durée de son effet aux dés, projeter la cible et changer d'effet sur une réussite critique.
   - API : `actor.rollManeuver(id, options)` lance le test contre la cible sélectionnée.
 - Tests opposés : quand la cible résiste avec un score d'attaque (contact, distance, magique), une fenêtre s'ouvre avant le jet pour choisir le dé et ajouter un bonus ou un malus. Maj + clic sur « Jet opposé » lance le jet directement, comme avant.
 - Carte d'attaque : l'infobulle du total et celle du jet opposé d'une cible montrent les dés tirés, le dé gardé et la formule. Celle du jet opposé suit l'option d'affichage de la difficulté.

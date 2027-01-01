@@ -1,9 +1,10 @@
 import { SYSTEM } from "../config/system.mjs"
 import ManeuverHandler from "../helpers/maneuver-handler.mjs"
+import { getAttackTypes, isAgainstDefense } from "../helpers/maneuvers.mjs"
 
 const { HandlebarsApplicationMixin } = foundry.applications.api
 
-/** Attaques utilisables : au contact, à distance ou magique si le MJ le valide (COF2 p. 218) */
+/** Attaques utilisables : au contact, à distance ou magique si le MJ le valide (COF2 p. 218). Une manœuvre peut en restreindre la liste. */
 const ATTACK_TYPES = [
   { id: "melee", label: "CO.combat.long.melee" },
   { id: "ranged", label: "CO.combat.long.ranged" },
@@ -89,7 +90,7 @@ export default class COManeuverWindow extends HandlebarsApplicationMixin(foundry
     const target = ManeuverHandler.getTarget(this.actor)
     const prepared = ManeuverHandler.prepare(this.actor, maneuver, target, this.choices)
     const bludgeoning = this.choices.bludgeoning ?? ManeuverHandler.hasBludgeoningWeapon(this.actor)
-    const isMelee = this.choices.attackType === "melee"
+    const isMelee = prepared.attackType === "melee"
     const bonus = prepared.attack + prepared.total
     // La finesse change le bonus d'attaque au contact : elle y est comptée, au lieu d'avoir sa propre ligne
     const finesse = prepared.modifiers.find(({ id }) => id === "finesse")?.value ?? 0
@@ -98,16 +99,16 @@ export default class COManeuverWindow extends HandlebarsApplicationMixin(foundry
       target,
       maneuvers: game.system.CONST.maneuvers.map((entry) => this.#prepareTile(entry, target)),
       choices: this.choices,
-      attackTypes: ATTACK_TYPES.map((type) => ({
+      attackTypes: ATTACK_TYPES.filter(({ id }) => getAttackTypes(maneuver).includes(id)).map((type) => ({
         ...type,
         value: signed(ManeuverHandler.getAttack(this.actor, type.id).attack + (type.id === "melee" ? finesse : 0)),
-        checked: type.id === this.choices.attackType,
+        checked: type.id === prepared.attackType,
       })),
       effects: maneuver.choices?.map((choice, index) => ({
         ...choice,
         checked: maneuver.choices.some(({ id }) => id === this.choices.choice) ? choice.id === this.choices.choice : index === 0,
       })),
-      showFinesse: isMelee,
+      showFinesse: isMelee && !isAgainstDefense(maneuver),
       showQuadruped: maneuver.quadrupedModifier !== undefined,
       showCornered: Boolean(maneuver.push),
       showBludgeoning: Boolean(prepared.knockout),
@@ -120,7 +121,7 @@ export default class COManeuverWindow extends HandlebarsApplicationMixin(foundry
       formula: bonus === 0 ? prepared.formula : `${prepared.formula} ${signed(bonus)}`,
       attempts: prepared.attempts,
       canResetAttempts: prepared.attempts > 0 && game.user.isGM,
-      hints: this.#prepareHints(prepared),
+      hints: this.#prepareHints(maneuver, prepared),
       buttons: [{ type: "submit", icon: "fa-solid fa-dice-d20", label: "CO.maneuver.roll", disabled: !target }],
     })
   }
@@ -137,12 +138,15 @@ export default class COManeuverWindow extends HandlebarsApplicationMixin(foundry
   }
 
   /**
-   * Précisions sur l'effet, selon la cible.
+   * Précisions sur la manœuvre et son effet, selon la cible.
+   * @param {import("../helpers/maneuvers.mjs").Maneuver} maneuver
    * @param {object} prepared Résultat de ManeuverHandler.prepare.
    * @returns {string[]}
    */
-  #prepareHints({ distance, canHold, knockout }) {
+  #prepareHints(maneuver, { distance, throwDistance, canHold, knockout }) {
     const hints = []
+    if (maneuver.weapons) hints.push(game.i18n.format("CO.maneuver.weapons", { weapons: game.i18n.localize(maneuver.weapons) }))
+    if (throwDistance) hints.push(game.i18n.format("CO.maneuver.throwDistanceHint", { distance: throwDistance }))
     if (distance) hints.push(game.i18n.format("CO.maneuver.pushDistanceCornered", { distance }))
     if (canHold) hints.push(game.i18n.localize("CO.maneuver.holdHint"))
     if (knockout)

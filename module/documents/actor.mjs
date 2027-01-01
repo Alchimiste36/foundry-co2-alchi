@@ -2840,8 +2840,8 @@ export default class COActor extends Actor {
   }
 
   /**
-   * Lance une manœuvre de combat : test opposé d'attaque contre l'attaque au contact de la cible, sans réussite critique ni DM (COF2 p. 217).
-   * La cible répond depuis la carte de tchat, comme pour les autres tests opposés.
+   * Lance une manœuvre de combat. Selon sa déclaration, c'est un test opposé contre l'attaque au contact de la cible, sans réussite critique (COF2 p. 217),
+   * ou une attaque contre sa DEF (COC2 p. 90). La cible d'un test opposé répond depuis la carte de tchat.
    *
    * @param {string} maneuverId Identifiant de la manœuvre dans `game.system.CONST.maneuvers`.
    * @param {import("../helpers/maneuver-handler.mjs").ManeuverOptions} [options={}]

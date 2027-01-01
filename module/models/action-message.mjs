@@ -131,15 +131,16 @@ export default class ActionMessageData extends BaseMessageData {
         })
       }
 
-      // Bouton "Appliquer les effets" pour les jets opposés sans dommages
+      // Bouton "Appliquer les effets" pour les jets opposés sans dommages et les manœuvres
       const hasCustomEffect = message.system.customEffect && message.system.additionalEffect?.active
       const hasLinkedDamage = message.system.linkedRoll && Object.keys(message.system.linkedRoll).length > 0
-      const hasOpposedRoll = !!message.system.oppositeValue
+      const isManeuver = Boolean(message.rolls?.[0]?.options?.maneuver)
+      const hasOpposedRoll = !!message.system.oppositeValue || isManeuver
       if (hasCustomEffect && !hasLinkedDamage && hasOpposedRoll && !message.system.effectsApplied) {
         const targetResults = message.system.targetResults ?? []
         // Sans cible remplissant la condition de l'effet, le bouton ne poserait rien
         const isApplicable = (result) => Resolver.shouldManageAdditionalEffect(result, message.system.additionalEffect)
-        const hasResolvedOppose = targetResults.some((tr) => !tr.needsOppositeRoll && tr.opposeActorId && isApplicable(tr))
+        const hasResolvedOppose = targetResults.some((tr) => !tr.needsOppositeRoll && (tr.opposeActorId || isManeuver) && isApplicable(tr))
         const singleTargetResolved = targetResults.length === 0 && !!message.rolls?.[0]?.options?.opposeResult && isApplicable(CORoll.analyseRollResult(message.rolls[0]))
         if (hasResolvedOppose || singleTargetResolved) {
           const canApply = game.user.isGM || (game.settings.get("co2", "allowPlayersToModifyTargets") && this.parent.isAuthor)
@@ -339,7 +340,8 @@ export default class ActionMessageData extends BaseMessageData {
 
             // Gestion des custom effects
             // Les effets sont gérés via le message de dégâts (bouton "Appliquer DM") quand un tel message existe
-            const hasOpposedRoll = !!message.system.oppositeValue
+            // ou via la carte elle-même (bouton "Appliquer les effets") pour un jet opposé ou une manœuvre
+            const hasOpposedRoll = !!message.system.oppositeValue || Boolean(rolls[0].options.maneuver)
             const customEffect = message.system.customEffect
             const additionalEffect = message.system.additionalEffect
             const damageCardWillHandleEffect = hasOpposedRoll || (hasLinkedRoll && (!!message.system.linkedDamageMessageId || game.settings.get("co2", "useComboRolls")))

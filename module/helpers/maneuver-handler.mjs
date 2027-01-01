@@ -1,8 +1,20 @@
 import { SYSTEM } from "../config/system.mjs"
 import { COAttackRoll, CORoll } from "../documents/roll.mjs"
 import CustomEffectData from "../models/schemas/custom-effect.mjs"
+import { resolveCriticalThreshold } from "./critical-threshold.mjs"
 import { cleanFormulaSigns } from "./formula-signs.mjs"
-import { NO_CRITICAL, REPETITION_STEP, computeManeuverModifiers, getKnockoutTest, getPushDistance, getSizeModifier, resolveManeuverEffect } from "./maneuvers.mjs"
+import {
+  NO_CRITICAL,
+  REPETITION_STEP,
+  computeManeuverModifiers,
+  getAttackTypes,
+  getKnockoutTest,
+  getPushDistance,
+  getSizeModifier,
+  getThrowDistance,
+  isAgainstDefense,
+  resolveManeuverEffect,
+} from "./maneuvers.mjs"
 import Utils from "./utils.mjs"
 import { getWeaponChoices } from "./weapon-damage.mjs"
 
@@ -21,7 +33,7 @@ const KNOCKOUT_DURATION = "1d6"
  * @property {string|null} tokenId
  *
  * @typedef {object} ManeuverOptions
- * @property {"melee"|"ranged"|"magical"} [attackType="melee"] Attaque utilisée par l'attaquant.
+ * @property {"melee"|"ranged"|"magical"} [attackType="melee"] Attaque utilisée par l'attaquant. Si la manœuvre ne la permet pas, la première qu'elle permet.
  * @property {boolean} [finesse=false] L'AGI remplace la FOR, au contact seulement.
  * @property {boolean} [quadruped=false] La cible est un quadrupède.
  * @property {boolean} [cornered=false] La cible est acculée.
@@ -32,7 +44,7 @@ const KNOCKOUT_DURATION = "1d6"
  * @property {string} [rollMode] Visibilité du jet, celle du tchat par défaut.
  */
 
-/** Manœuvres de combat (COF2 p. 217-218) : préparation du test, carte de tchat, effets et compteur de tentatives. */
+/** Manœuvres de combat (COF2 p. 217-218, COC2 p. 90-92) : préparation du test, carte de tchat, effets et compteur de tentatives. */
 export default class ManeuverHandler {
   /**
    * Manœuvre déclarée par un module de contenu.
@@ -161,10 +173,14 @@ export default class ManeuverHandler {
     { attackType = SYSTEM.ACTION_TYPES.melee.id, finesse = false, quadruped = false, cornered = false, bludgeoning, choice, attempts, freeModifier = 0 } = {},
   ) {
     const abilities = actor.getRollData()
+    const attackTypes = getAttackTypes(maneuver)
+    if (!attackTypes.includes(attackType)) attackType = attackTypes[0]
     const { combatKey, attack } = ManeuverHandler.getAttack(actor, attackType)
 
+    const againstDefense = isAgainstDefense(maneuver)
     const combatant = target ? ManeuverHandler.getCombatant(target.actor, target.tokenId) : null
-    attempts ??= ManeuverHandler.getAttempts(combatant, maneuver.id)
+    // Le rendement décroissant est une règle des tests opposés
+    attempts = againstDefense ? 0 : (attempts ?? ManeuverHandler.getAttempts(combatant, maneuver.id))
 
     const { modifiers, total } = computeManeuverModifiers(maneuver, {
       abilities,
@@ -173,7 +189,7 @@ export default class ManeuverHandler {
       sizeOrder: Object.keys(SYSTEM.SIZES),
       attempts,
       quadruped,
-      finesse: finesse && attackType === SYSTEM.ACTION_TYPES.melee.id,
+      finesse: finesse && !againstDefense && attackType === SYSTEM.ACTION_TYPES.melee.id,
       meleeAbility: actor.system.combat.melee.ability || undefined,
       freeModifier,
     })
@@ -181,7 +197,9 @@ export default class ManeuverHandler {
     const weaker = Boolean(target) && target.actor.system.currentLevel < actor.system.currentLevel
     bludgeoning ??= ManeuverHandler.hasBludgeoningWeapon(actor)
     const knockout = getKnockoutTest(maneuver, { weaker, bludgeoning })
+    const effect = resolveManeuverEffect(maneuver, { choice, cornered, abilities })
     return {
+      attackType,
       combatKey,
       combatant,
       attack,
@@ -189,8 +207,9 @@ export default class ManeuverHandler {
       modifiers,
       total,
       ...actor.getAttackDice(attackType, { maneuver: true }),
-      effect: resolveManeuverEffect(maneuver, { choice, cornered, abilities }),
+      effect,
       distance: getPushDistance(maneuver, abilities),
+      throwDistance: getThrowDistance(effect, abilities),
       canHold: Boolean(maneuver.hold) && weaker,
       // État initial des cases de la carte, en plus du test
       knockout: knockout && { ...knockout, surprised: target.actor.statuses.has("surprised"), bludgeoning },
@@ -198,7 +217,7 @@ export default class ManeuverHandler {
   }
 
   /**
-   * Lance une manœuvre contre la cible de l'utilisateur, et compte la tentative.
+   * Lance une manœuvre contre la cible de l'utilisateur. Une tentative de test opposé est comptée.
    *
    * @param {COActor} actor L'attaquant.
    * @param {string} maneuverId
@@ -215,12 +234,20 @@ export default class ManeuverHandler {
       return null
     }
 
-    const { combatKey, combatant, attack, modifiers, total, dice, formula, effect, distance, canHold, knockout } = ManeuverHandler.prepare(actor, maneuver, target, options)
+    const prepared = ManeuverHandler.prepare(actor, maneuver, target, options)
+    const { attackType, combatKey, combatant, attack, modifiers, total, dice, formula, distance, throwDistance, canHold, knockout } = prepared
     const roll = new COAttackRoll(cleanFormulaSigns(`${formula} + ${attack}${total ? ` + ${total}` : ""}`), actor.getRollData())
     await roll.evaluate()
 
+    // Contre la DEF, le résultat est connu tout de suite, et une réussite critique change l'effet
+    const againstDefense = isAgainstDefense(maneuver)
+    const critical = againstDefense ? resolveCriticalThreshold(undefined, actor.system.combat.crit.value) : NO_CRITICAL
+    const targetResult = againstDefense ? ManeuverHandler.#resolveAgainstDefense(roll, target, critical, attackType) : null
+    const effect = targetResult?.isCritical ? resolveManeuverEffect(maneuver, { choice: options.choice, abilities: actor.getRollData(), isCritical: true }) : prepared.effect
+
     const subtitle = [game.i18n.localize("CO.maneuver.label")]
     if (distance) subtitle.push(game.i18n.format("CO.maneuver.pushDistance", { distance }))
+    if (throwDistance) subtitle.push(game.i18n.format("CO.maneuver.throwDistance", { distance: throwDistance }))
     if (effect?.label) subtitle.push(game.i18n.localize(effect.label))
 
     const message = await ManeuverHandler.#createMessage({
@@ -230,29 +257,47 @@ export default class ManeuverHandler {
       roll,
       dice,
       effect,
-      oppositeValue: "@oppose.atc",
+      oppositeValue: againstDefense ? null : "@oppose.atc",
+      targetResult,
       actionName: subtitle.join(" - "),
-      actionType: options.attackType ?? SYSTEM.ACTION_TYPES.melee.id,
+      actionType: attackType,
       rollMode: options.rollMode,
       tooltip: [
         Utils.getTooltip(game.i18n.localize(`CO.combat.long.${combatKey}`), attack),
         ...modifiers.map(({ id, value }) => Utils.getTooltip(game.i18n.localize(ManeuverHandler.getModifierLabel(maneuver, id)), value > 0 ? `+${value}` : value)),
       ].join(""),
-      // Pas de réussite critique pour une manœuvre (p. 217)
-      rollOptions: { critical: NO_CRITICAL, noCritical: true, canHold, knockout },
+      // Pas de réussite critique pour une manœuvre résolue par un test opposé (COF2 p. 217)
+      rollOptions: { critical, noCritical: !againstDefense, canHold, knockout, choice: effect?.id ?? null, note: effect?.note ?? null },
     })
-    await ManeuverHandler.recordAttempt(combatant, maneuver.id)
+    if (!againstDefense) await ManeuverHandler.recordAttempt(combatant, maneuver.id)
     return message
   }
 
   /**
-   * Publie la carte du test opposé. La cible y répond comme à tout autre test opposé.
+   * Résultat d'une manœuvre contre la DEF de la cible, avec les mêmes règles qu'une attaque : une cible immobilisée peut subir un critique automatique.
+   *
+   * @param {COAttackRoll} roll Jet évalué.
+   * @param {ManeuverTarget} target
+   * @param {number} critical Seuil de réussite critique.
+   * @param {string} actionType Attaque utilisée.
+   * @returns {object} Entrée de `targetResults`.
    */
-  static async #createMessage({ actor, maneuver, target, roll, dice, effect, oppositeValue, actionName, actionType, rollMode, tooltip, rollOptions }) {
+  static #resolveAgainstDefense(roll, target, critical, actionType) {
+    roll.options = { type: "attack", critical }
+    const [result] = Utils.computeTargetResults([target], "@cible.def", roll.total, CORoll.analyseRollResult(roll), { actionType })
+    return { ...result, img: target.img }
+  }
+
+  /**
+   * Publie la carte du test. La cible y répond à un test opposé comme à tout autre ; contre la DEF, le résultat y est déjà.
+   */
+  static async #createMessage({ actor, maneuver, target, roll, dice, effect, oppositeValue, targetResult, actionName, actionType, rollMode, tooltip, rollOptions }) {
     const label = game.i18n.localize(maneuver.label)
     const displayDifficulty = game.settings.get("co2", "displayDifficulty")
+    // La carte attend une formule ; une cible touchée automatiquement n'a pas de difficulté
+    const difficulty = oppositeValue ?? targetResult.difficulty?.toString() ?? null
     const targetResults = [
-      {
+      targetResult ?? {
         uuid: target.uuid,
         name: target.name,
         img: target.img,
@@ -276,13 +321,13 @@ export default class ManeuverHandler {
       flavor: label,
       dice,
       bonus: 0,
-      oppositeRoll: true,
+      oppositeRoll: Boolean(oppositeValue),
       oppositeTarget: target.uuid,
       oppositeValue,
       hasLuckyPoints: actor.hasLuckyPoints,
       useDifficulty: true,
       showDifficulty: displayDifficulty === "all" || (displayDifficulty === "gm" && game.user.isGM),
-      difficulty: oppositeValue,
+      difficulty,
       tooltip: await roll.getTooltip(),
       tactical: "none",
       formulaAttackTooltip: tooltip,
@@ -299,7 +344,7 @@ export default class ManeuverHandler {
       oppositeValue,
     }
     if (effect) {
-      const customEffect = ManeuverHandler.#createEffect(actor, maneuver, effect)
+      const customEffect = await ManeuverHandler.#createEffect(actor, maneuver, effect)
       system.customEffect = customEffect.toObject()
       system.additionalEffect = { active: true, applyOn: SYSTEM.RESOLVER_RESULT.success.id, duration: customEffect.duration, unit: customEffect.unit }
     }
@@ -311,22 +356,20 @@ export default class ManeuverHandler {
   }
 
   /**
-   * Effet temporaire posé sur la cible : un round, ou sans limite pour un effet auquel il faut mettre fin.
+   * Effet temporaire posé sur la cible : un round par défaut, ou sans limite pour un effet auquel il faut mettre fin.
    *
    * @param {COActor} actor L'attaquant.
    * @param {import("./maneuvers.mjs").Maneuver} maneuver
    * @param {import("./maneuvers.mjs").ManeuverEffect} effect
-   * @returns {CustomEffectData}
+   * @returns {Promise<CustomEffectData>}
    */
-  static #createEffect(actor, maneuver, effect) {
+  static async #createEffect(actor, maneuver, effect) {
     return new CustomEffectData({
       name: game.i18n.localize(maneuver.effectLabel ?? maneuver.label),
       source: actor.uuid,
       statuses: effect.statuses ?? [],
-      unit: effect.lasting ? SYSTEM.COMBAT_UNITE.unlimited.id : SYSTEM.COMBAT_UNITE.round.id,
-      duration: "1",
       startedAt: game.combat?.round ?? 0,
-      remainingTurn: 1,
+      ...(effect.lasting ? { unit: SYSTEM.COMBAT_UNITE.unlimited.id, duration: "1", remainingTurn: 1 } : await ManeuverHandler.#rollDuration(effect.duration, effect.unit)),
       modifiers: (effect.modifiers ?? []).map(({ subtype, target, value }) => ({
         source: actor.uuid,
         type: SYSTEM.MODIFIERS_TYPE.capacity.id,
@@ -338,6 +381,20 @@ export default class ManeuverHandler {
       formula: "",
       slug: [actor.id, "maneuver", maneuver.id, effect.id].filter(Boolean).join(".").slugify(),
     })
+  }
+
+  /**
+   * Tire la durée d'un effet. Les minutes sont comptées en secondes, que le système convertit en rounds.
+   *
+   * @param {string|number} [formula="1"]
+   * @param {"round"|"minute"} [unit="round"]
+   * @returns {Promise<{ unit: string, duration: string, remainingTurn: number }>}
+   */
+  static async #rollDuration(formula = "1", unit = "round") {
+    const { total } = await new Roll(String(formula)).evaluate()
+    if (unit !== "minute") return { unit: SYSTEM.COMBAT_UNITE.round.id, duration: String(total), remainingTurn: total }
+    const seconds = total * 60
+    return { unit: SYSTEM.COMBAT_UNITE.second.id, duration: String(seconds), remainingTurn: Math.round(seconds / CONFIG.time.roundTime) }
   }
 
   // #endregion
@@ -422,16 +479,12 @@ export default class ManeuverHandler {
     const combatant = ManeuverHandler.getCombatant(targetActor)
     const attempts = ManeuverHandler.getAttempts(combatant, KNOCKOUT_KEY)
     const bonus = attempts * REPETITION_STEP
-    const minutes = (await new Roll(KNOCKOUT_DURATION).evaluate()).total
-    const seconds = minutes * 60
     const customEffect = new CustomEffectData({
       name: game.i18n.localize("CO.maneuver.knockout"),
       source: actor.uuid,
       statuses: ["unconscious"],
-      unit: SYSTEM.COMBAT_UNITE.second.id,
-      duration: String(seconds),
       startedAt: game.combat?.round ?? 0,
-      remainingTurn: Math.round(seconds / CONFIG.time.roundTime),
+      ...(await ManeuverHandler.#rollDuration(KNOCKOUT_DURATION, "minute")),
       formula: "",
       slug: [actor.id, "maneuver", KNOCKOUT_KEY].join(".").slugify(),
     })
@@ -485,13 +538,13 @@ export default class ManeuverHandler {
   }
 
   /**
-   * Ajoute à la carte d'une manœuvre réussie ses suites : cases de l'assommement, boutons pour maintenir la prise et mettre fin à l'effet.
+   * Ajoute à la carte d'une manœuvre réussie ses suites : précision et durée tirée aux dés, cases de l'assommement, boutons pour maintenir la prise et mettre fin à l'effet.
    *
    * @param {ChatMessage} message
    * @param {HTMLElement} html
    */
   static addFollowUps(message, html) {
-    const { maneuver: maneuverId, canHold } = message.rolls?.[0]?.options ?? {}
+    const { maneuver: maneuverId, canHold, choice, note } = message.rolls?.[0]?.options ?? {}
     const maneuver = maneuverId && ManeuverHandler.get(maneuverId)
     const [result] = message.system.targetResults ?? []
     const footer = html.querySelector(".card-footer")
@@ -519,6 +572,8 @@ export default class ManeuverHandler {
       footer.append(button)
     }
 
+    const baseEffect = resolveManeuverEffect(maneuver, { choice })
+    ManeuverHandler.#addNote(message, baseEffect, note, footer)
     ManeuverHandler.#addKnockoutChoices(message, maneuver, footer)
 
     const isAttacker = game.user.isGM || Boolean(message.getAssociatedActor()?.isOwner)
@@ -526,11 +581,32 @@ export default class ManeuverHandler {
       addButton("fa-solid fa-hand-back-fist", game.i18n.localize("CO.maneuver.hold"), () => ManeuverHandler.hold(message))
 
     // Mettre fin à l'effet, tant qu'il est présent sur la cible
-    const { endLabel, endBy = "target" } = maneuver.effect ?? {}
+    const { endLabel, endBy = "target" } = baseEffect ?? {}
     const slug = message.system.customEffect?.slug
     if (!endLabel || !targetActor.system.currentEffects.some((e) => e.slug === slug)) return
     if (!(endBy === "attacker" ? isAttacker : targetActor.isOwner)) return
     addButton("fa-solid fa-link-slash", game.i18n.localize(endLabel), () => ManeuverHandler.endEffect(targetActor, slug))
+  }
+
+  /**
+   * Ajoute la durée tirée aux dés et la précision de l'effet, à ceux qui voient le résultat du test.
+   *
+   * @param {ChatMessage} message
+   * @param {import("./maneuvers.mjs").ManeuverEffect|null} effect
+   * @param {string|null} [note] Clé de traduction.
+   * @param {HTMLElement} footer
+   */
+  static #addNote(message, effect, note, footer) {
+    if (!game.user.isGM && game.settings.get("co2", "displayDifficulty") !== "all") return
+    const { customEffect } = message.system
+    const hasDuration = customEffect && (effect?.duration || effect?.critical?.duration)
+    const lines = [hasDuration ? customEffect.summary : "", note ? game.i18n.localize(note) : ""].filter(Boolean)
+    for (const line of lines) {
+      const element = document.createElement("p")
+      element.classList.add("maneuver-note")
+      element.textContent = line
+      footer.append(element)
+    }
   }
 
   /**

@@ -1,6 +1,15 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { computeManeuverModifiers, getKnockoutTest, getPushDistance, getSizeModifier, resolveManeuverEffect } from "../module/helpers/maneuvers.mjs"
+import {
+  computeManeuverModifiers,
+  getAttackTypes,
+  getKnockoutTest,
+  getPushDistance,
+  getSizeModifier,
+  getThrowDistance,
+  isAgainstDefense,
+  resolveManeuverEffect,
+} from "../module/helpers/maneuvers.mjs"
 
 const sizeOrder = ["tiny", "verySmall", "small", "medium", "large", "huge", "colossal"]
 const overturn = { id: "overturn", label: "", modifier: -5, quadrupedModifier: -10, size: true }
@@ -87,4 +96,30 @@ test("une cible acculée reçoit les états déclarés par la manœuvre, en plus
     modifiers: [{ subtype: "combat", target: "def", value: -6 }],
     statuses: ["cornered"],
   })
+})
+
+test("manœuvre contre la DEF : déclarée par le module, test opposé sinon", () => {
+  assert.equal(isAgainstDefense({ id: "blind", against: "defense" }), true)
+  assert.equal(isAgainstDefense(overturn), false)
+  assert.deepEqual(getAttackTypes({ id: "blind", attackTypes: ["melee"] }), ["melee"])
+  assert.deepEqual(getAttackTypes(overturn), ["melee", "ranged", "magical"])
+})
+
+test("réussite critique : remplace seulement ce qu'elle change", () => {
+  const stun = { id: "stun", effect: { statuses: ["unconscious"], duration: "1d4", critical: { unit: "minute" } } }
+  assert.equal(resolveManeuverEffect(stun).unit, undefined)
+  const critical = resolveManeuverEffect(stun, { isCritical: true })
+  assert.deepEqual([critical.statuses, critical.duration, critical.unit], [["unconscious"], "1d4", "minute"])
+  // Sans effet critique déclaré, celui d'une réussite simple
+  assert.deepEqual(resolveManeuverEffect({ id: "hold", effect: { statuses: ["immobilized"] } }, { isCritical: true }), { statuses: ["immobilized"] })
+  assert.equal(resolveManeuverEffect(distract, { isCritical: true }), null)
+})
+
+test("projeter : FOR + 3 m, pour le seul effet qui projette", () => {
+  const thrown = { id: "throw", throw: { ability: "for", bonus: 3 } }
+  const maneuver = { id: "overturn", choices: [{ id: "overturn" }, thrown] }
+  assert.equal(getThrowDistance(resolveManeuverEffect(maneuver, { choice: "throw" }), abilities), 6)
+  assert.equal(getThrowDistance(resolveManeuverEffect(maneuver), abilities), 0)
+  assert.equal(getThrowDistance(thrown, { for: -5 }), 0)
+  assert.equal(getThrowDistance(null, abilities), 0)
 })
