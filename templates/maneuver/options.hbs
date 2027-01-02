@@ -1,0 +1,40 @@
+<section class="maneuver-options">
+  {{#if effects.length}}
+    <fieldset>
+      <legend>{{localize "CO.maneuver.choice"}}</legend>
+      {{#each effects as |effect|}}
+        <label><input type="radio" name="choice" value="{{effect.id}}" {{checked effect.checked}} /> {{localize effect.label}}</label>
+      {{/each}}
+    </fieldset>
+  {{/if}}
+  {{#if attackTypes.length}}
+    <fieldset>
+      <legend>{{localize "CO.maneuver.attackType"}}</legend>
+      {{#each attackTypes as |type|}}
+        <label><input type="radio" name="attackType" value="{{type.id}}" {{checked type.checked}} /> {{localize type.label}} <strong>{{type.value}}</strong></label>
+      {{/each}}
+    </fieldset>
+  {{/if}}
+  {{#if weapons.length}}
+    <fieldset>
+      <legend>{{localize "CO.maneuver.weapon"}}</legend>
+      {{#each weapons as |weapon|}}
+        <label><input type="radio" name="weapon" value="{{weapon.id}}" {{checked weapon.checked}} /> {{weapon.name}} <strong>{{weapon.score}}</strong></label>
+      {{/each}}
+    </fieldset>
+  {{/if}}
+  {{#if missingWeapon}}<p class="hint">{{localize "CO.maneuver.missingWeapon"}}</p>{{/if}}
+  {{#if showFinesse}}
+    <label><input type="checkbox" name="finesse" {{checked choices.finesse}} /> {{localize "CO.maneuver.finesse"}}</label>
+  {{/if}}
+  {{#if showQuadruped}}
+    <label><input type="checkbox" name="quadruped" {{checked choices.quadruped}} /> {{localize "CO.maneuver.quadruped"}}</label>
+  {{/if}}
+  {{#if showCornered}}
+    <label><input type="checkbox" name="cornered" {{checked choices.cornered}} /> {{localize "CO.maneuver.cornered"}}</label>
+  {{/if}}
+  {{#if showBludgeoning}}
+    <label><input type="checkbox" name="bludgeoning" {{checked bludgeoning}} /> {{localize "CO.maneuver.bludgeoning"}}</label>
+  {{/if}}
+  <label class="maneuver-free">{{localize "CO.maneuver.freeModifier"}} <input type="number" name="freeModifier" value="{{choices.freeModifier}}" step="1" /></label>
+</section>

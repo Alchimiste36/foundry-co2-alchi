@@ -5,8 +5,9 @@ import Hitpoints from "../helpers/hitpoints.mjs"
 import { Resolver } from "./schemas/resolver.mjs"
 import Utils from "../helpers/utils.mjs"
 import OpposedRollHandler from "../helpers/opposed-roll.mjs"
-import { computeOpposedOutcome } from "../helpers/opposed-outcome.mjs"
+import { computeOpposedOutcome, getRolledDices } from "../helpers/opposed-outcome.mjs"
 import COChatMessage from "../documents/chat-message.mjs"
+import ManeuverHandler from "../helpers/maneuver-handler.mjs"
 import { computeEffectiveDamage, isDrRelevant, normalizeDamageParts } from "../helpers/damage-rules.mjs"
 
 export default class ActionMessageData extends BaseMessageData {
@@ -36,6 +37,7 @@ export default class ActionMessageData extends BaseMessageData {
           opposeIsCritical: new fields.BooleanField({ initial: false }),
           opposeIsFumble: new fields.BooleanField({ initial: false }),
           opposeRollFormula: new fields.StringField({ required: false, nullable: true, blank: true }),
+          opposeDices: new fields.ArrayField(new fields.ObjectField(), { required: false, initial: [] }),
           appliedMultiplier: new fields.NumberField({ required: false, nullable: true, initial: null }),
           appliedDrChecked: new fields.BooleanField({ initial: true }),
           appliedCrit: new fields.BooleanField({ required: false, nullable: true, initial: null }),
@@ -129,14 +131,17 @@ export default class ActionMessageData extends BaseMessageData {
         })
       }
 
-      // Bouton "Appliquer les effets" pour les jets opposés sans dommages
+      // Bouton "Appliquer les effets" pour les jets opposés sans dommages et les manœuvres
       const hasCustomEffect = message.system.customEffect && message.system.additionalEffect?.active
       const hasLinkedDamage = message.system.linkedRoll && Object.keys(message.system.linkedRoll).length > 0
-      const hasOpposedRoll = !!message.system.oppositeValue
-      if (hasCustomEffect && !hasLinkedDamage && hasOpposedRoll && !message.system.effectsApplied) {
+      const isManeuver = Boolean(message.rolls?.[0]?.options?.maneuverEffect)
+      const hasOpposedRoll = !!message.system.oppositeValue || isManeuver
+      if (hasCustomEffect && (!hasLinkedDamage || isManeuver) && hasOpposedRoll && !message.system.effectsApplied) {
         const targetResults = message.system.targetResults ?? []
-        const hasResolvedOppose = targetResults.some((tr) => !tr.needsOppositeRoll && tr.opposeActorId)
-        const singleTargetResolved = targetResults.length === 0 && !!message.rolls?.[0]?.options?.opposeResult
+        // Sans cible remplissant la condition de l'effet, le bouton ne poserait rien
+        const isApplicable = (result) => Resolver.shouldManageAdditionalEffect(result, message.system.additionalEffect)
+        const hasResolvedOppose = targetResults.some((tr) => !tr.needsOppositeRoll && (tr.opposeActorId || isManeuver) && isApplicable(tr))
+        const singleTargetResolved = targetResults.length === 0 && !!message.rolls?.[0]?.options?.opposeResult && isApplicable(CORoll.analyseRollResult(message.rolls[0]))
         if (hasResolvedOppose || singleTargetResolved) {
           const canApply = game.user.isGM || (game.settings.get("co2", "allowPlayersToModifyTargets") && this.parent.isAuthor)
           if (canApply) {
@@ -151,6 +156,9 @@ export default class ActionMessageData extends BaseMessageData {
           }
         }
       }
+
+      // Suites d'une manœuvre de combat réussie
+      ManeuverHandler.addFollowUps(message, html)
     }
     // Message de dommages
     else {
@@ -170,6 +178,8 @@ export default class ActionMessageData extends BaseMessageData {
       // Restaure l'état persisté (multiplicateurs, crit et RD) et calcule les dommages ajustés pour chaque cible
       const total = parseInt(html.querySelector(".damage-card")?.dataset.total) || 0
       const cof2Critical = Boolean(game.system.CONST.rules.cof2Critical)
+      // Une manœuvre peut réduire les dommages : son multiplicateur remplace celui du résultat
+      const damageMultiplier = message.rolls?.[0]?.options?.damageMultiplier
       const damageTargetResults = message.system.targetResults ?? []
       damageTargetResults.forEach((tr) => {
         const row = html.querySelector(`.apply-target-row[data-target-uuid="${tr.uuid}"][data-source="targeted"]`)
@@ -189,7 +199,7 @@ export default class ActionMessageData extends BaseMessageData {
         }
 
         // Multiplicateur par défaut basé sur le résultat (en COF2, le critique est géré par la case Crit)
-        const defaultMultiplier = tr.isFailure || tr.isTie ? 0 : !cof2Critical && tr.isCritical ? 2 : 1
+        const defaultMultiplier = tr.isFailure || tr.isTie ? 0 : (damageMultiplier ?? (!cof2Critical && tr.isCritical ? 2 : 1))
 
         // Si une valeur a été forcée manuellement, restaure le mode manuel
         if (tr.forcedDamage !== null && tr.forcedDamage !== undefined) {
@@ -292,7 +302,7 @@ export default class ActionMessageData extends BaseMessageData {
                       return dtr
                     })
                     const dmgUpdateData = { "system.targetResults": updatedDamageTargetResults }
-                    if (message.system.customEffect && message.system.additionalEffect?.active && !damageMessage.system.customEffect) {
+                    if (message.system.customEffect && message.system.additionalEffect?.active && !damageMessage.system.customEffect && !rolls[0].options.maneuverEffect) {
                       dmgUpdateData["system.customEffect"] = message.system.customEffect
                       dmgUpdateData["system.additionalEffect"] = message.system.additionalEffect
                     }
@@ -319,7 +329,7 @@ export default class ActionMessageData extends BaseMessageData {
                   isOpposedOrAuto: damageRoll.options?.isOpposedOrAuto ?? false,
                 }
                 if (currentTargetResults.length > 0) damageSystem.targetResults = newTargetResults
-                if (message.system.customEffect && message.system.additionalEffect?.active) {
+                if (message.system.customEffect && message.system.additionalEffect?.active && !rolls[0].options.maneuverEffect) {
                   damageSystem.customEffect = message.system.customEffect
                   damageSystem.additionalEffect = message.system.additionalEffect
                 }
@@ -332,7 +342,8 @@ export default class ActionMessageData extends BaseMessageData {
 
             // Gestion des custom effects
             // Les effets sont gérés via le message de dégâts (bouton "Appliquer DM") quand un tel message existe
-            const hasOpposedRoll = !!message.system.oppositeValue
+            // ou via la carte elle-même (bouton "Appliquer les effets") pour un jet opposé ou une manœuvre
+            const hasOpposedRoll = !!message.system.oppositeValue || Boolean(rolls[0].options.maneuverEffect)
             const customEffect = message.system.customEffect
             const additionalEffect = message.system.additionalEffect
             const damageCardWillHandleEffect = hasOpposedRoll || (hasLinkedRoll && (!!message.system.linkedDamageMessageId || game.settings.get("co2", "useComboRolls")))
@@ -399,9 +410,12 @@ export default class ActionMessageData extends BaseMessageData {
               return
             }
 
-            let rolls = message.rolls
-            const opposed = await OpposedRollHandler.resolveOpposedRoll({ oppositeValue, targetActor, attackerRoll: rolls[0] })
+            const withDialog = !event.shiftKey
+            const opposed = await OpposedRollHandler.resolveOpposedRoll({ oppositeValue, targetActor, attackerRoll: message.rolls[0], withDialog })
             if (!opposed) return
+            // Le message a pu changer pendant que la fenêtre était ouverte : autre cible résolue, point de chance, ou jet déjà fait pour cette cible
+            if (message.system.targetResults?.some((tr) => tr.uuid === oppositeTarget && !tr.needsOppositeRoll)) return
+            const rolls = message.rolls
 
             const attackerResult = CORoll.analyseRollResult(rolls[0])
             const { isCritical: opposeIsCritical, isFumble: opposeIsFumble } = opposed.resultAnalysis
@@ -429,6 +443,7 @@ export default class ActionMessageData extends BaseMessageData {
                   opposeActorId: opposed.actorId,
                   opposeHasLuckyPoints: opposed.hasLuckyPoints,
                   opposeRollFormula: opposed.roll.formula,
+                  opposeDices: getRolledDices(opposed.roll),
                 }
               })
               rolls[0].options.targetResults = newTargetResults
@@ -554,6 +569,7 @@ export default class ActionMessageData extends BaseMessageData {
           } else {
             await game.users.activeGM.query("co2.updateMessageAfterOpposedRoll", { existingMessageId: message.id, effectsApplied: true })
           }
+          await ManeuverHandler.askKnockoutTest(message)
         })
       }
 

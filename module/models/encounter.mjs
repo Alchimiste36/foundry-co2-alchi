@@ -195,7 +195,10 @@ export default class EncounterData extends ActorData {
       if (key !== SYSTEM.COMBAT.crit.id) {
         const base = companionValue ?? skill.base
         skill.value = base + bonuses + combatModifiersBonus.total
-        skill.tooltipValue = Utils.getTooltip(companionValue === undefined ? "Base" : "Compagnon", base).concat(Utils.getTooltip("Bonus", bonuses), combatModifiersBonus.tooltip)
+        skill.tooltipValue = Utils.getTooltip(companionValue === undefined ? "Base" : "Compagnon", base).concat(
+          this.getCombatBonusesTooltip(key, bonuses),
+          combatModifiersBonus.tooltip,
+        )
       }
 
       if (key === SYSTEM.COMBAT.crit.id) {
@@ -231,13 +234,8 @@ export default class EncounterData extends ActorData {
       const bonuses = Object.values(ability.bonuses).reduce((prev, curr) => prev + curr)
       const abilityModifiers = this.computeTotalModifiersByTarget(this.abilityModifiers, key)
 
-      // Prise en compte d'un modifier qui donne un dé bonus
-      if (this.bonusDiceModifiers) {
-        let bonusDice = this.bonusDiceModifiers.find((m) => m.target === key)
-        if (bonusDice) {
-          ability.superior = true
-        }
-      }
+      // Dé bonus donné par un modificateur, pour l'affichage. Distinct de `superior`, trait coché sur la fiche : le jet compte chaque source une fois
+      ability.hasBonusDice = this.bonusDiceModifiers.some((m) => m.target === key)
       ability.modifiers = abilityModifiers.total
       const companionValue = this._resolveFormula(ability.formula)
       const base = companionValue ?? ability.base

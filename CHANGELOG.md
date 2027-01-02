@@ -1,3 +1,36 @@
+# 3.2.0
+
+## Améliorations
+
+- Manœuvres de combat (#43) : une fenêtre les propose, avec leur total détaillé contre la cible : manœuvre, caractéristique, finesse, taille (le plus petit est désavantagé), répétition et modificateur libre. L'infobulle de chaque manœuvre détaille aussi son modificateur. Elles sont apportées par un module de contenu, dans `game.system.CONST.maneuvers` ; sans elles, aucun bouton n'apparaît.
+  - Accès : bouton sur les fiches de personnage et de rencontre et dans le HUD du token, ou macro créée en glissant le bouton de la fiche dans la barre. La macro ouvre la fenêtre pour le token sélectionné.
+  - Test opposé d'attaque, sans réussite critique pour aucun des deux adversaires. L'effet se pose depuis la carte de tchat, pour un round ou jusqu'à ce qu'on y mette fin.
+  - Suites sur la carte, selon la manœuvre : maintenir la prise ou relâcher, se relever, ramasser son arme.
+  - Étourdir : contre une cible de niveau ou NC inférieur, la carte propose au MJ les cases « Cible surprise » et « Arme contondante ». La seconde reprend le choix fait dans la fenêtre des manœuvres. Si la cible est surprise, appliquer les effets lui demande aussi le test de Constitution qui lui évite d'être assommée.
+  - Répétition : chaque tentative contre la même cible donne -5 aux suivantes pendant le combat, tous attaquants confondus. Le MJ peut remettre le compteur à zéro.
+  - Modificateurs « Dé bonus » et « Dé malus » : nouvelle cible « Manœuvre ».
+  - Modules de contenu : une manœuvre déclarée avec `against: "defense"` est une attaque contre la DEF de la cible, avec réussites critiques, au lieu d'un test opposé (COC2, CTH). Elle peut aussi limiter les attaques possibles, rappeler les armes permises, tirer la durée de son effet aux dés, projeter la cible et changer d'effet sur une réussite critique.
+    - Prises : la cible peut se dégager depuis la carte (`escape`, `resist`), et perdre connaissance après plusieurs échecs (`faint`).
+    - Manœuvres faites avec une arme (`weapon: true`) : elles passent par l'attaque de l'arme choisie, avec leur malus, leur plage critique, leur multiplicateur de DM, leurs munitions, plusieurs cibles ou une seconde attaque.
+    - Une capacité peut réduire le malus : modificateurs de combat de cible `maneuverUnarmed`, `maneuverMelee` ou `maneuverRanged`, ou celle que déclare la manœuvre (`modifierTarget`).
+  - API : `actor.rollManeuver(id, options)` lance le test contre la cible sélectionnée.
+- Tests opposés : quand la cible résiste avec un score d'attaque (contact, distance, magique), une fenêtre s'ouvre avant le jet pour choisir le dé et ajouter un bonus ou un malus. Maj + clic sur « Jet opposé » lance le jet directement, comme avant.
+- Carte d'attaque : l'infobulle du total et celle du jet opposé d'une cible montrent les dés tirés, le dé gardé et la formule. Celle du jet opposé suit l'option d'affichage de la difficulté.
+- Cartes de tchat : le jet d'initiative a une carte au style du système, sur une ligne. Avec l'initiative variable, le détail des dés se déplie au clic.
+- Fiches : l'infobulle de l'état « Subit des effets additionnels » énumère les effets en cours et leur durée, par exemple « Distrait (1 round restant) ». Cliquer dessus ouvre l'onglet Effets.
+- Infobulles de combat : chaque état actif est nommé avec son modificateur (« Gêné : -5 »), au lieu d'une ligne « Bonus » globale. Celle d'une attaque de rencontre donne le détail puis le total.
+- API : un état de `CONFIG.statusEffects` peut déclarer `skillModifiers` (`[{ target, value }]`), proposés dans la fenêtre des tests de caractéristique.
+
+## Corrections
+
+- Barre de raccourcis : glisser un élément dont la macro existait déjà ne faisait rien. La macro existante est désormais placée dans l'emplacement choisi.
+- Cartes de tchat : avec un thème différent pour les applications et pour l'interface de Foundry, les couleurs d'accent (bouton « Jet opposé », totaux, dommages…) étaient celles de l'autre thème, donc peu lisibles. Elles suivent désormais le fond du message.
+- Onglet Effets : un effet à durée illimitée affichait « 1 Round(s) restant(s) ». Il affiche désormais « sans limite de durée ».
+- Cartes de tchat : après un test opposé ou une sauvegarde, le bouton « Appliquer les effets » s'affichait même quand aucune cible ne devait subir l'effet. Cliquer ne posait rien, et empêchait de l'appliquer si un point de chance changeait ensuite le résultat.
+- Tests opposés : une rencontre qui résiste avec son attaque (`@oppose.atc`, `@oppose.atd`) lançait 1d20 sans bonus. Elle utilise désormais le score de sa meilleure attaque de ce type. Avec son attaque magique (`@oppose.atm`), ses ajustements sont désormais comptés.
+- Caractéristiques supérieures : un dé bonus donné par une capacité (Esprit supérieur…) marquait la caractéristique comme supérieure, et comptait deux fois au jet. Un dé malus (Affaibli) ne l'annulait donc pas. Il est désormais compté une fois, et noté à part (`ability.hasBonusDice`) ; l'astérisque reste affiché.
+  - Sur une rencontre, la case « supérieure » se cochait à cause de la capacité et pouvait être enregistrée ainsi. Une case déjà enregistrée par erreur est à décocher à la main.
+
 # 3.1.1
 
 ## Corrections

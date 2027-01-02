@@ -1,4 +1,5 @@
 import COItem from "../documents/item.mjs"
+import COManeuverWindow from "../applications/maneuver-window.mjs"
 
 export default class Macros {
   /**
@@ -89,16 +90,22 @@ if (event.shiftKey) { game.system.api.macros.openSheet("${attackData.uuid}","${a
           flags: { "co.attackMacro": true },
         })
         break
+      case "co.maneuvers":
+        foundry.utils.mergeObject(macroData, {
+          name: game.i18n.localize("CO.maneuver.open"),
+          img: "icons/skills/melee/unarmed-punch-fist.webp",
+          command: "game.system.api.macros.openManeuvers()",
+          flags: { "co.maneuversMacro": true },
+        })
+        break
       default:
         return
     }
 
     // Assign the macro to the hotbar
     let macro = game.macros.find((m) => m.name === macroData.name && m.command === macroData.command && m.author.isSelf)
-    if (!macro) {
-      macro = await Macro.create(macroData)
-      game.user.assignHotbarMacro(macro, slot)
-    }
+    macro ??= await Macro.create(macroData)
+    await game.user.assignHotbarMacro(macro, slot)
   }
 
   /**
@@ -148,6 +155,14 @@ if (event.shiftKey) { game.system.api.macros.openSheet("${attackData.uuid}","${a
     if (!actor) return ui.notifications.warn(game.i18n.localize("CO.macro.noActorSelected"))
 
     await actor.activateAction({ state: true, source, indice, type })
+  }
+
+  /** Ouvre la fenêtre des manœuvres de combat pour l'acteur sélectionné. */
+  static openManeuvers() {
+    const speaker = ChatMessage.getSpeaker()
+    const actor = game.actors.tokens[speaker.token] ?? game.actors.get(speaker.actor)
+    if (!actor) return ui.notifications.warn(game.i18n.localize("CO.macro.noActorSelected"))
+    COManeuverWindow.open(actor)
   }
 
   static async rollSkill(rollTarget, options = {}) {

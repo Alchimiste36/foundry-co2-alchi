@@ -401,6 +401,13 @@
     height: 42px;
     flex: 0 0 42px;
     object-fit: cover;
+
+    // Pictogrammes blancs, invisibles sur l'en-tête clair
+    &[src^="icons/svg/"],
+    &[src^="systems/co2/ui/effects/"] {
+      background: var(--co-sheet-accent-alt);
+      border-radius: 4px;
+    }
   }
 
   .card-item-text {
@@ -640,5 +647,31 @@
     input[type="checkbox"] {
       margin: 0;
     }
+  }
+}
+
+// Durée et précision de l'effet d'une manœuvre réussie
+.maneuver-note {
+  width: 100%;
+  margin: 0 0 4px;
+}
+
+// Étourdir : cases qui décident du test pour ne pas être assommé
+.maneuver-knockout {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  width: 100%;
+  margin-bottom: 4px;
+
+  label {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+  }
+
+  input[type="checkbox"] {
+    margin: 0;
   }
 }

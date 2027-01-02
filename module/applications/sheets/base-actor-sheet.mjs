@@ -2,6 +2,7 @@ const { sheets, ux } = foundry.applications
 const { HandlebarsApplicationMixin } = foundry.applications.api
 const { DragDrop } = foundry.applications.ux
 
+import COManeuverWindow from "../maneuver-window.mjs"
 import { formatSummaryTooltip } from "../../helpers/resolver-summary.mjs"
 import { SYSTEM } from "../../config/system.mjs"
 import Utils from "../../helpers/utils.mjs"
@@ -35,6 +36,7 @@ export default class COBaseActorSheet extends HandlebarsApplicationMixin(sheets.
       activateDef: COBaseActorSheet.#onActivateDef,
       deactivateDef: COBaseActorSheet.#onDeactivateDef,
       useRest: COBaseActorSheet.#onUseRest,
+      openManeuvers: COBaseActorSheet.#onOpenManeuvers,
       toggleSection: COBaseActorSheet.#onSectionToggle,
       sendToChat: COBaseActorSheet.#onSendToChat,
       createItem: COBaseActorSheet.#onCreateItem,
@@ -45,6 +47,7 @@ export default class COBaseActorSheet extends HandlebarsApplicationMixin(sheets.
       learnCapacity: COBaseActorSheet.#onLearnCapacity,
       unlearnCapacity: COBaseActorSheet.#onUnlearnCapacity,
       deleteCustomEffect: COBaseActorSheet.#onDeleteCustomEffect,
+      openEffects: COBaseActorSheet.#onOpenEffects,
       toggleAction: COBaseActorSheet._onUseAction,
       toggleEffect: COBaseActorSheet.#onUseEffect,
       toggleDarkVision: COBaseActorSheet.#onToggleDarkVision,
@@ -115,7 +118,7 @@ export default class COBaseActorSheet extends HandlebarsApplicationMixin(sheets.
         drop: this._canDragDrop.bind(this),
       },
       callbacks: {
-        dragstart: this._onDragStart.bind(this),
+        dragstart: this.#onSheetDragStart.bind(this),
         dragover: this._onDragOver.bind(this),
         drop: this._onDrop.bind(this),
       },
@@ -288,6 +291,10 @@ export default class COBaseActorSheet extends HandlebarsApplicationMixin(sheets.
     // Postures défensives : boutons de la barre d'outils, apportés par un module de contenu
     context.defenseStances = game.system.CONST.defenseStances.map((stance) => ({ ...stance, active: this.actor.hasEffect(stance.id) }))
 
+    // Manœuvres de combat : un seul bouton, si un module de contenu en déclare
+    context.hasManeuvers = COManeuverWindow.isAvailable
+    context.maneuverIcon = COManeuverWindow.ICON
+
     // Actions de repos : boutons de la barre d'outils, apportés par un module de contenu
     context.restActions = game.system.CONST.restActions
 
@@ -303,14 +310,13 @@ export default class COBaseActorSheet extends HandlebarsApplicationMixin(sheets.
     // Un acteur peut porter un statut qui n'est plus déclaré dans CONFIG.statusEffects, par exemple si le module qui l'ajoutait a été désactivé
     const statusEffects = this.actor.statuses.filter((effectid) => CONFIG.statusEffects.some((se) => se.id === effectid))
     context.statusEffects = statusEffects.map((effectid) => {
-      const effectConfig = CONFIG.statusEffects.find((se) => se.id === effectid)
-      return {
-        id: effectConfig.id,
-        name: effectConfig.name,
-        img: effectConfig.img,
-        hasDescription: effectConfig.description && effectConfig.description.length > 0,
-        description: effectConfig.description,
+      const { id, name, img, description } = CONFIG.statusEffects.find((se) => se.id === effectid)
+      let tooltip = description ? `${name} : ${description}` : ""
+      // L'état « Subit des effets additionnels » énumère les effets en cours, un par ligne
+      if (id === "customEffect" && context.currentEffects.length > 0) {
+        tooltip = context.currentEffects.map((effect) => foundry.utils.escapeHTML(effect.summary)).join("<br>")
       }
+      return { id, name, img, tooltip, opensEffects: id === "customEffect" }
     })
 
     // Select options
@@ -808,6 +814,13 @@ export default class COBaseActorSheet extends HandlebarsApplicationMixin(sheets.
   }
 
   /**
+   * Ouvre l'onglet Effets, depuis l'état « Subit des effets additionnels »
+   */
+  static #onOpenEffects() {
+    this.changeTab("effects", "primary")
+  }
+
+  /**
    * Permet la suppression d'un effet personnalisé à la main au cas où il ne se terminerait pas de lui-même
    * Ou pour simuler un arrêt précoce à cause d'un sort de soin par exemple
    * @param {PointerEvent} event The originating click event
@@ -876,6 +889,22 @@ export default class COBaseActorSheet extends HandlebarsApplicationMixin(sheets.
     if (!this.isEditable) return
     const rest = game.system.CONST.restActions.find((action) => action.id === target.dataset.rest)
     if (rest) return rest.handler(this.document)
+  }
+
+  /**
+   * Le bouton des manœuvres se glisse depuis toutes les feuilles d'acteur ; le reste dépend du type de feuille.
+   * @param {DragEvent} event
+   */
+  #onSheetDragStart(event) {
+    if (event.currentTarget.dataset.action !== "openManeuvers") return this._onDragStart(event)
+    event.dataTransfer.setData("text/plain", JSON.stringify({ type: "co.maneuvers" }))
+  }
+
+  /** Ouvre la fenêtre des manœuvres de combat. */
+  static #onOpenManeuvers() {
+    // Vérification du droit Owner
+    if (!this.isEditable) return
+    COManeuverWindow.open(this.actor)
   }
 
   async _handleDef(effect, state) {

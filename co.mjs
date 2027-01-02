@@ -77,6 +77,7 @@ Hooks.once("init", async function () {
   }
 
   // Status Effects
+  // Un module de contenu peut ajouter les siens. Propriété propre à co2 : `skillModifiers` ([{ target, value }]), proposés dans la fenêtre des tests de caractéristique.
   CONFIG.statusEffects = SYSTEM.STATUS_EFFECT
 
   // Dice system configuration
@@ -92,6 +93,9 @@ Hooks.once("init", async function () {
   CONFIG.queries["co2.actorHealSingleTarget"] = documents.COActor._handleQueryHealSingleTarget
   CONFIG.queries["co2.actorDamage"] = documents.COActor._handleQueryDamage
   CONFIG.queries["co2.actorDamageSingleTarget"] = documents.COActor._handleQueryDamageSingleTarget
+
+  CONFIG.queries["co2.recordManeuverAttempt"] = helpers.ManeuverHandler._handleQueryRecordAttempt
+  CONFIG.queries["co2.endManeuverEffect"] = helpers.ManeuverHandler._handleQueryEndEffect
 
   helpers.registerHandlebarsHelpers()
   helpers.registerSystemSettings()
@@ -112,6 +116,12 @@ Hooks.once("init", async function () {
   // Chaque entrée décrit le bouton de la barre d'outils des fiches : { id, icon, activateLabel, deactivateLabel }, le statut lui-même étant une entrée ordinaire de CONFIG.statusEffects.
   if (!game.system.CONST.defenseStances) {
     game.system.CONST.defenseStances = []
+  }
+
+  // Manœuvres de combat : propres à chaque univers, apportées par un module de contenu (cf. cof2-base).
+  // Chaque entrée est décrite par le type Maneuver de module/helpers/maneuvers.mjs. Le test est lancé par COActor#rollManeuver.
+  if (!game.system.CONST.maneuvers) {
+    game.system.CONST.maneuvers = []
   }
 
   // Actions de repos : les règles de récupération sont propres à chaque univers, les boutons sont donc
@@ -183,6 +193,7 @@ Hooks.on("renderChatMessageHTML", applications.hooks.renderChatMessageHTML)
 Hooks.on("createActor", applications.hooks.createActor)
 Hooks.on("updateActor", applications.hooks.updateActor)
 Hooks.on("hotbarDrop", applications.hooks.hotbarDrop)
+Hooks.on("renderTokenHUD", applications.hooks.renderTokenHUD)
 Hooks.on("co2.companionMasterDeleted", applications.hooks.companionMasterDeleted)
 
 /**
