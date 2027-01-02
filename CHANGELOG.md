@@ -30,6 +30,7 @@
 - Tests opposés : une rencontre qui résiste avec son attaque (`@oppose.atc`, `@oppose.atd`) lançait 1d20 sans bonus. Elle utilise désormais le score de sa meilleure attaque de ce type. Avec son attaque magique (`@oppose.atm`), ses ajustements sont désormais comptés.
 - Caractéristiques supérieures : un dé bonus donné par une capacité (Esprit supérieur…) marquait la caractéristique comme supérieure, et comptait deux fois au jet. Un dé malus (Affaibli) ne l'annulait donc pas. Il est désormais compté une fois, et noté à part (`ability.hasBonusDice`) ; l'astérisque reste affiché.
   - Sur une rencontre, la case « supérieure » se cochait à cause de la capacité et pouvait être enregistrée ainsi. Une case déjà enregistrée par erreur est à décocher à la main.
+- Tests de caractéristique : le bonus ou le malus donné par un effet (Saper les forces, Nuée d'insectes…) n'était pas proposé dans la fenêtre du jet quand le lanceur était un token non lié. Il l'est désormais, y compris pour les effets déjà en place.
 
 # 3.1.1
 

@@ -656,21 +656,20 @@ export default class COActor extends Actor {
 
     let bonuses = []
     for (const modifier of modifiersByTarget) {
-      // Si le modifiera pour origine un customEffectData, il ne faut pas chercher sa source
-      if (!modifier.parent || modifier.parent instanceof CustomEffectData) {
-        const customeffect = this.system.currentEffects.find((e) => e.source === modifier.source)
-        if (customeffect) {
-          bonuses.push({
-            sourceType: "CustomEffectData",
-            name: customeffect.name,
-            description: customeffect.name,
-            pathName: game.i18n.localize("CO.label.long.effects"),
-            hasPathName: true,
-            value: modifier.evaluate(this),
-            additionalInfos: modifier.additionalInfos,
-          })
-        }
-      } else {
+      // Un modificateur reçu par un effet est nommé d'après l'effet qui le contient. Ne pas le rechercher par `source` : lancé
+      // depuis un token non lié, l'effet a l'UUID du token alors que ses modificateurs gardent celui de l'acteur d'origine
+      if (modifier.parent instanceof CustomEffectData) {
+        const { name } = modifier.parent
+        bonuses.push({
+          sourceType: "CustomEffectData",
+          name,
+          description: name,
+          pathName: game.i18n.localize("CO.label.long.effects"),
+          hasPathName: true,
+          value: modifier.evaluate(this),
+          additionalInfos: modifier.additionalInfos,
+        })
+      } else if (modifier.parent) {
         const sourceInfos = modifier.getSourceInfos(this)
         bonuses.push({
           sourceType: sourceInfos.sourceType,
